@@ -1,0 +1,5 @@
+gaps: 3
+link_distance: 5.0
+output_dir: Factor4Link5
+spots_file: ../Spot_detection/Run20240405/Factor4
+track_length: 4

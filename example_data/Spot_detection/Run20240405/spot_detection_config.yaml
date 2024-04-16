@@ -1,0 +1,9 @@
+NA: 1.35
+img_file: ../../Denoised_drift_corrected
+k: 4.0
+mask_file: ../../ROIs/Cytoplasm
+output_dir: Factor4
+spacing:
+- 0.134
+- 0.134
+wavelength: 576
