@@ -1,1 +1,6 @@
+anndata==0.10.7
+numpy==1.26.4
+pandas==2.2.2
+scanpy==1.10.1
 setuptools==68.2.2
+scikit-image==0.22.0
