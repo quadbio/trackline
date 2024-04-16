@@ -15,8 +15,8 @@ conda create --name trackline python=3.9
 Git clone and install
 
 ```bash
-git clone https://github.com/devsystemslab/4i_framework.git
-cd 4i_framework
+git clone https://github.com/quadbio/trackline.git
+cd trackline
 pip install .
 ```
 
