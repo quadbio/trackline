@@ -4,10 +4,11 @@ Trackline
 A library for extracting and visualizing features from tracking data.
 
 ## Installation
-Create anaconda environment
+Create and activate anaconda environment
 
 ```bash
 conda create --name trackline python=3.9
+conda activate lightinsight
 ```
 Git clone and install
 
