@@ -8,7 +8,7 @@ Create and activate anaconda environment
 
 ```bash
 conda create --name trackline python=3.9
-conda activate lightinsight
+conda activate trackline
 ```
 Git clone and install
 
