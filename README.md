@@ -1,7 +1,8 @@
-trackline
+Trackline
 ==============================
 
-Trackline
+A library for extracting and visualizing features from tracking data.
+
 
 Project Organization
 ------------
