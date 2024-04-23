@@ -51,16 +51,12 @@ def neighbor_measurements(
     for dist_mat in distance_matrix:
         neigh_dist=np.mean(sorted(dist_mat[np.nonzero(dist_mat)])[:n_neighbors])
         mean_dist.append(neigh_dist)
-    tracking_data['mean_n_neighbors_distance']=mean_dist
-    mean_dist=[]
-    for dist_mat in distance_matrix:
-        neigh_dist=np.mean(sorted(dist_mat[np.nonzero(dist_mat)])[:n_neighbors])
-        mean_dist.append(neigh_dist)
-    tracking_data['mean_n_neighbors_distance']=mean_dist
+    tracking_data['distance_neighbors']=mean_dist
     #Distance to N neighbors
-    tracking_data['n_neighbors_distance']=np.count_nonzero(distance_matrix*(distance_matrix<max_dist),axis=0)
-    tracking_data_mean=tracking_data.groupby('track_id').mean().iloc[:,-2:].add_suffix('_mean')
-    tracking_data_max=tracking_data.groupby('track_id').max().iloc[:,-2:].add_suffix('_max')
-    tracking_data_min=tracking_data.groupby('track_id').min().iloc[:,-2:].add_suffix('_min')
-    output_dataframe=pd.concat([tracking_data_mean, tracking_data_max,tracking_data_min],axis=1)
-    return output_dataframe
+    tracking_data['n_neighbors']=np.count_nonzero(distance_matrix*(distance_matrix<max_dist),axis=0)
+    tracking_data_mean=tracking_data.groupby('track_id',sort=False).mean().iloc[:,-2:].add_suffix('_mean')
+    tracking_data_first=tracking_data.groupby(['track_id'],sort=False).first()
+    tracking_data_last=tracking_data.groupby(['track_id'],sort=False).last()
+    tracking_data_mean['delta_distance_neighbors']=tracking_data_last['distance_neighbors']-tracking_data_first['distance_neighbors']
+    tracking_data_mean['delta_n_neighbors']=tracking_data_last['n_neighbors']-tracking_data_first['n_neighbors']
+    return tracking_data_mean
