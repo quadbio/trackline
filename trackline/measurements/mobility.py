@@ -116,3 +116,46 @@ def calculate_alpha_from_tamsd(all_traj: pd.DataFrame, min_points: int = 1, min_
         alpha_values.append((track_id, alpha))
     
     return pd.DataFrame(alpha_values, columns=["track_id", "alpha"])
+
+def directionality(all_traj: pd.DataFrame, min_length: int = 5):
+    """Calculates directionality for all tracks in a given file.
+    
+    Inputs: 
+        all_traj: DataFrame containing coordinates of every trajectory in a file.
+        min_length: Minimum length of trajectory accepted.
+        
+    Return:
+        DataFrame containing track_id and corresponding directionality values.
+    """
+    # Calculate directionality for all tracks
+    
+    results = pd.DataFrame()
+
+    for track_id in all_traj["track_id"].unique():
+        single_traj = all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
+        if len(single_traj) < min_length:
+            continue
+        
+        # Calculate directionality for a single track
+        
+        single_traj = single_traj.sort_values('frame')
+        start_point = single_traj.iloc[0][['x', 'y']].to_numpy()
+        end_point = single_traj.iloc[-1][['x', 'y']].to_numpy()
+
+        # Calculating Euclidean distance in 2D between start and end points
+        euclidean_distance = np.linalg.norm(end_point - start_point)
+
+        # Calculating the total path length in 2D
+        deltas = np.linalg.norm(np.diff(single_traj[['x', 'y']].values, axis=0), axis=1)
+        total_path_length = deltas.sum()
+
+        # Calculating Directionality
+        D = euclidean_distance / total_path_length if total_path_length != 0 else 0
+
+        # Create DataFrame to store results
+        df_tmp = pd.DataFrame({"track_id": [track_id], "directionality": [D]})
+        
+        # Append results to output DataFrame
+        results = pd.concat([results, df_tmp])
+    
+    return results
