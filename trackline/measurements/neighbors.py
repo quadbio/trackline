@@ -59,8 +59,7 @@ def neighbor_measurements(
     )
     tracking_data_mean = (
         tracking_data.groupby("track_id", sort=False)
-        .mean()
-        .iloc[:, -2:]
+        .mean()[["distance_neighbors", "n_neighbors"]]
         .add_suffix("_mean")
     )
     tracking_data_first = tracking_data.groupby(["track_id"], sort=False).first()
