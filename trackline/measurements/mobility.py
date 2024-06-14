@@ -252,3 +252,73 @@ def calculate_sliding_tamsd_with_slope(
     results = pd.concat(results_list, ignore_index=True)
 
     return results
+
+
+def calculate_sliding_inst_diff_coeff(
+    df: pd.DataFrame,
+    deltat: float,
+    pixel_size: float,
+    window_size: int = 5,
+    step_size: int = 1,
+):
+    """Calculates the instantaneous diffusion coefficients of all tracks in a given ROI using sliding windows.
+
+    Inputs:
+        df: DataFrame containing coordinates of all trajectories in an ROI, sorted by frame.
+        window_size: Size of the sliding window.
+        step_size: Step size for sliding the window.
+        deltat: Time interval between frames in seconds.
+        pixel_size: Size of the pixel in one dimension in um.
+
+    Return:
+        results: DataFrame containing track_id, window_id, and instantaneous diffusion coefficient for each window.
+    """
+    results_list = []
+
+    # Iterate over each unique track_id
+    for track_id in df["track_id"].unique():
+        single_traj = df[df["track_id"] == track_id].copy().sort_values(by="frame")
+
+        window_id = 0
+
+        # Loop over sliding windows
+        for i in range(0, len(single_traj) - window_size + 1, step_size):
+            window_traj = single_traj.iloc[
+                i : i + window_size
+            ]  # Get data for the current window
+
+            # Extract x and y values
+            x_values = window_traj["x"].values
+            y_values = window_traj["y"].values
+
+            # Calculate the squared difference between current and previous positions and multiply by squared pixel size to convert from pixels to um
+            squared_diff_in_um = (
+                np.square(x_values - np.roll(x_values, shift=1))
+                + np.square(y_values - np.roll(y_values, shift=1))
+            ) * np.square(pixel_size)
+
+            # Remove the first element because it does not have a previous point to compare to
+            squared_diff_in_um = squared_diff_in_um[1:]
+
+            if len(squared_diff_in_um) > 0:
+                # Calculate the mean diffusion coefficient D
+                diff = squared_diff_in_um.mean() / (4 * deltat)
+
+                # Create a results DataFrame for the current track and window
+                track_results = pd.DataFrame(
+                    {
+                        "track_id": [track_id],
+                        "window_id": [window_id],
+                        "inst_diff_coeff": [diff],
+                    }
+                )
+
+                # Append the results to the main list
+                results_list.append(track_results)
+
+            window_id += 1
+
+    # Concatenate all results into a single DataFrame
+    results = pd.concat(results_list, ignore_index=True)
+
+    return results
