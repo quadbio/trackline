@@ -242,7 +242,11 @@ def calculate_sliding_tamsd_with_slope(
 
         # Create a results DataFrame for the current track
         track_results = pd.DataFrame(
-            {"track_id": track_id, "window_id": np.arange(len(slopes)), "slope": slopes}
+            {
+                "track_id": track_id,
+                "window_id": np.arange(len(slopes)),
+                "slope_slide": slopes,
+            }
         )
 
         # Append the results to the main list
@@ -309,7 +313,7 @@ def calculate_sliding_inst_diff_coeff(
                     {
                         "track_id": [track_id],
                         "window_id": [window_id],
-                        "inst_diff_coeff": [diff],
+                        "inst_diff_coeff_slide": [diff],
                     }
                 )
 
