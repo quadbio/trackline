@@ -175,7 +175,7 @@ def directionality(all_traj: pd.DataFrame, min_length: int = 5):
 
 
 def calculate_sliding_tamsd_with_slope(
-    df: pd.DataFrame, window_size: int = 5, step_size: int = 1
+    df: pd.DataFrame, window_size: int, step_size: int
 ):
     """Calculates time-averaged MSDs of all tracks in a given ROI using sliding windows and also calculates the slope of each MSD curve.
 
@@ -259,11 +259,7 @@ def calculate_sliding_tamsd_with_slope(
 
 
 def calculate_sliding_inst_diff_coeff(
-    df: pd.DataFrame,
-    deltat: float,
-    pixel_size: float,
-    window_size: int = 5,
-    step_size: int = 1,
+    df: pd.DataFrame, deltat: float, pixel_size: float, window_size: int, step_size: int
 ):
     """Calculates the instantaneous diffusion coefficients of all tracks in a given ROI using sliding windows.
 
