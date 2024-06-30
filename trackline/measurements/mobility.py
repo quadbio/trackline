@@ -124,56 +124,6 @@ def calculate_alpha_from_tamsd(
     return pd.DataFrame(alpha_values, columns=["track_id", "alpha"])
 
 
-def directionality(all_traj: pd.DataFrame, min_length: int = 5):
-    """Function adapted from Guillaume Jacquemet. (2023) CellTracksColab
-    A platform for compiling, analyzing, and exploring tracking data.
-    bioRxiv. https://doi.org/10.1101/2023.10.20.563252
-
-    Calculates directionality for all tracks in a given file.
-
-    Inputs:
-        all_traj: DataFrame containing coordinates of every trajectory in a file.
-        min_length: Minimum length of trajectory accepted.
-
-    Return:
-        DataFrame containing track_id and corresponding directionality values.
-    """
-    # Calculate directionality for all tracks
-
-    results = pd.DataFrame()
-
-    for track_id in all_traj["track_id"].unique():
-        single_traj = (
-            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
-        )
-        if len(single_traj) < min_length:
-            continue
-
-        # Calculate directionality for a single track
-
-        single_traj = single_traj.sort_values("frame")
-        start_point = single_traj.iloc[0][["x", "y"]].to_numpy()
-        end_point = single_traj.iloc[-1][["x", "y"]].to_numpy()
-
-        # Calculating Euclidean distance in 2D between start and end points
-        euclidean_distance = np.linalg.norm(end_point - start_point)
-
-        # Calculating the total path length in 2D
-        deltas = np.linalg.norm(np.diff(single_traj[["x", "y"]].values, axis=0), axis=1)
-        total_path_length = deltas.sum()
-
-        # Calculating Directionality
-        D = euclidean_distance / total_path_length if total_path_length != 0 else 0
-
-        # Create DataFrame to store results
-        df_tmp = pd.DataFrame({"track_id": [track_id], "directionality": [D]})
-
-        # Append results to output DataFrame
-        results = pd.concat([results, df_tmp])
-
-    return results
-
-
 def calculate_alpha_from_tamsd_plus_single_tamsd(
     all_traj: pd.DataFrame,
     pixel_size: float,
@@ -254,6 +204,110 @@ def calculate_alpha_from_tamsd_plus_single_tamsd(
         output.append((track_id, alpha, first_lag_msd))
 
     return pd.DataFrame(output, columns=["track_id", "alpha", "first_lag_msd"])
+
+
+def calculate_velocity(all_traj, deltat: float, pixel_size: float):
+    """
+    Calculates velocity of all tracks in a given file.
+
+    Inputs:
+        df containing coordintes of every trajectory of given input.
+        deltat: time interval between frames in seconds.
+        pixel_size: Size of the pixel in one dimension in um.
+
+    Return:
+        results: pd.DataFrame containing all instantaneous diffusion coefficients of a given file.
+    """
+    # Output results
+    results = pd.DataFrame()
+
+    # Loop for all tracks
+    for track_id in all_traj["track_id"].unique():
+
+        # Extract single trajectories and sort by frame
+        single_traj = (
+            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
+        )
+
+        # Extract x and y values
+        x_values = single_traj.loc[:, "x"]
+        y_values = single_traj.loc[:, "y"]
+
+        # Calculate total displacement in x and y directions
+        total_displacement_x = x_values.iloc[-1] - x_values.iloc[0]
+        total_displacement_y = y_values.iloc[-1] - y_values.iloc[0]
+
+        # Calculate the total time interval
+        total_time = deltat * (
+            single_traj.shape[0] - 1
+        )  # assuming frames are continuous
+
+        # Calculate the squared difference in um
+        squared_diff_in_um = (
+            np.square(total_displacement_x) + np.square(total_displacement_y)
+        ) * np.square(pixel_size)
+
+        # Calculate velocity
+        velocity = np.sqrt(squared_diff_in_um) / total_time
+
+        # Create DataFrame to store results
+        df_tmp = pd.DataFrame({"track_id": [track_id], "velocity": [velocity]})
+
+        # Append results to output DataFrame
+        results = pd.concat([results, df_tmp])
+        results = results.drop_duplicates().reset_index(drop=True)
+
+    return results
+
+
+def directionality(all_traj: pd.DataFrame, min_length: int = 5):
+    """Function adapted from Guillaume Jacquemet. (2023) CellTracksColab
+    A platform for compiling, analyzing, and exploring tracking data.
+    bioRxiv. https://doi.org/10.1101/2023.10.20.563252
+
+    Calculates directionality for all tracks in a given file.
+
+    Inputs:
+        all_traj: DataFrame containing coordinates of every trajectory in a file.
+        min_length: Minimum length of trajectory accepted.
+
+    Return:
+        DataFrame containing track_id and corresponding directionality values.
+    """
+    # Calculate directionality for all tracks
+
+    results = pd.DataFrame()
+
+    for track_id in all_traj["track_id"].unique():
+        single_traj = (
+            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
+        )
+        if len(single_traj) < min_length:
+            continue
+
+        # Calculate directionality for a single track
+
+        single_traj = single_traj.sort_values("frame")
+        start_point = single_traj.iloc[0][["x", "y"]].to_numpy()
+        end_point = single_traj.iloc[-1][["x", "y"]].to_numpy()
+
+        # Calculating Euclidean distance in 2D between start and end points
+        euclidean_distance = np.linalg.norm(end_point - start_point)
+
+        # Calculating the total path length in 2D
+        deltas = np.linalg.norm(np.diff(single_traj[["x", "y"]].values, axis=0), axis=1)
+        total_path_length = deltas.sum()
+
+        # Calculating Directionality
+        D = euclidean_distance / total_path_length if total_path_length != 0 else 0
+
+        # Create DataFrame to store results
+        df_tmp = pd.DataFrame({"track_id": [track_id], "directionality": [D]})
+
+        # Append results to output DataFrame
+        results = pd.concat([results, df_tmp])
+
+    return results
 
 
 def calculate_sliding_tamsd_with_slope(
