@@ -1,13 +1,10 @@
 import trackline
-import scanpy as sc
 import pandas as pd
-import anndata as ad
 import numpy as np
-import skimage as ski
 from sklearn.linear_model import LinearRegression
 
 
-def inst_diff_coeff(all_traj: pd.DataFrame, deltat: float, pixel_size: float):
+def calculate_inst_diff_coeff(all_traj: pd.DataFrame, deltat: float, pixel_size: float):
     """
     Calculates instanteneous diffusion coefficient of all tracks in a given file.
 
@@ -37,11 +34,12 @@ def inst_diff_coeff(all_traj: pd.DataFrame, deltat: float, pixel_size: float):
         x_values = single_traj.loc[:, "x"]
         y_values = single_traj.loc[:, "y"]
 
-        # Calculate the squared difference between current and previous positions and multiply by squared pixel size to convert from pixels to um
-        squared_diff_in_um = (
-            np.square(x_values - x_values.shift(1))
-            + np.square(y_values - y_values.shift(1))
-        ) * np.square(pixel_size)
+        # Calculate the displacement between current and previous positions and convert from pixels to micrometers
+        displacement_x_um = (x_values - x_values.shift(1)) * pixel_size
+        displacement_y_um = (y_values - y_values.shift(1)) * pixel_size
+
+        # Calculate the squared difference in micrometers
+        squared_diff_in_um = np.square(displacement_x_um) + np.square(displacement_y_um)
 
         # Calculate the mean diffusion coefficient D
         diff = squared_diff_in_um.mean() / (4 * deltat)
@@ -52,6 +50,7 @@ def inst_diff_coeff(all_traj: pd.DataFrame, deltat: float, pixel_size: float):
         # Append results to output DataFrame
         results = pd.concat([results, df_tmp])
         results = results.drop_duplicates().reset_index(drop=True)
+
     return results
 
 
@@ -124,40 +123,24 @@ def calculate_alpha_from_tamsd(
     return pd.DataFrame(alpha_values, columns=["track_id", "alpha"])
 
 
-def calculate_alpha_from_tamsd_plus_single_tamsd(
-    all_traj: pd.DataFrame,
-    pixel_size: float,
-    deltat: float,
-    min_points: int = 1,
-    min_length: int = 5,
-    percent_points=0.2,
-):
-    """Calculates the anomalous exponent alpha from MSD calculations for all tracks in a given ROI.
+def calculate_directionality(all_traj: pd.DataFrame, min_length: int = 5):
+    """Function adapted from Guillaume Jacquemet. (2023) CellTracksColab
+    A platform for compiling, analyzing, and exploring tracking data.
+    bioRxiv. https://doi.org/10.1101/2023.10.20.563252
+
+    Calculates directionality for all tracks in a given file.
 
     Inputs:
-        all_traj: DataFrame containing coordinates of every trajectory in an ROI, sorted by "frame".
-        pixel_size: Size of a pixel in micrometers.
-        deltat: Time interval between frames in seconds.
-        min_points: Minimum number of points to consider time-averaged MSD.
+        all_traj: DataFrame containing coordinates of every trajectory in a file.
         min_length: Minimum length of trajectory accepted.
-        percent_points: Percentage of points to consider for fitting the slope.
 
     Return:
-        DataFrame containing track_id, alpha values, and MSD of the first lag.
+        DataFrame containing track_id and corresponding directionality values.
     """
-    # Function to calculate slope of fitted curve to tamsd values in log-log space. The function uses the first 20% of the track or a min of 5 points.
-    def get_alpha_20(traj):
-        num_points = max(min_length, int(traj.shape[0] * percent_points))
-        if traj.shape[0] < min_length:
-            return np.nan
-        model = LinearRegression()
-        x = np.log10(traj.loc[:, "lags"])
-        y = np.log10(traj.loc[:, "tamsd"])
-        model.fit(x.to_numpy().reshape(-1, 1)[:num_points], y.to_numpy()[:num_points])
-        return model.coef_.round(4)[0]
+    # Calculate directionality for all tracks
 
-    # Calculate time-averaged MSD for all tracks
     results = pd.DataFrame()
+
     for track_id in all_traj["track_id"].unique():
         single_traj = (
             all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
@@ -165,45 +148,29 @@ def calculate_alpha_from_tamsd_plus_single_tamsd(
         if len(single_traj) < min_length:
             continue
 
-        # Calculate time-averaged MSD for a single track
-        tvalues = single_traj["frame"].values
-        tvalues = tvalues[:, None] - tvalues
-        lags = np.arange(len(single_traj)) + 1
+        # Calculate directionality for a single track
 
-        final_lags = []
-        tamsd = []
+        single_traj = single_traj.sort_values("frame")
+        start_point = single_traj.iloc[0][["x", "y"]].to_numpy()
+        end_point = single_traj.iloc[-1][["x", "y"]].to_numpy()
 
-        for lag in lags:
-            x, y = np.where(tvalues == lag)
-            if len(x) < min_points:
-                continue
-            tmp_tamsd = np.mean(
-                np.square(
-                    single_traj.iloc[x][["x", "y"]].values
-                    - single_traj.iloc[y][["x", "y"]].values
-                )
-            )
-            final_lags.append(lag)
-            tamsd.append(tmp_tamsd)
+        # Calculating Euclidean distance in 2D between start and end points
+        euclidean_distance = np.linalg.norm(end_point - start_point)
 
-        df_tmp = pd.DataFrame({"lags": final_lags, "tamsd": tamsd})
-        df_tmp["track_id"] = track_id
+        # Calculating the total path length in 2D
+        deltas = np.linalg.norm(np.diff(single_traj[["x", "y"]].values, axis=0), axis=1)
+        total_path_length = deltas.sum()
+
+        # Calculating Directionality
+        D = euclidean_distance / total_path_length if total_path_length != 0 else 0
+
+        # Create DataFrame to store results
+        df_tmp = pd.DataFrame({"track_id": [track_id], "directionality": [D]})
+
+        # Append results to output DataFrame
         results = pd.concat([results, df_tmp])
 
-    # Calculate alpha and first lag MSD for each track
-    output = []
-    for track_id in results["track_id"].unique():
-        traj = results[results["track_id"] == track_id]
-        alpha = get_alpha_20(traj)
-        if not traj.empty:
-            first_lag_msd = (
-                traj["tamsd"].iloc[0] * (pixel_size**2) / deltat
-            )  # Convert first lag MSD to micrometers^2/sec
-        else:
-            first_lag_msd = np.nan
-        output.append((track_id, alpha, first_lag_msd))
-
-    return pd.DataFrame(output, columns=["track_id", "alpha", "first_lag_msd"])
+    return results
 
 
 def calculate_velocity(all_traj, deltat: float, pixel_size: float):
@@ -260,57 +227,7 @@ def calculate_velocity(all_traj, deltat: float, pixel_size: float):
     return results
 
 
-def directionality(all_traj: pd.DataFrame, min_length: int = 5):
-    """Function adapted from Guillaume Jacquemet. (2023) CellTracksColab
-    A platform for compiling, analyzing, and exploring tracking data.
-    bioRxiv. https://doi.org/10.1101/2023.10.20.563252
-
-    Calculates directionality for all tracks in a given file.
-
-    Inputs:
-        all_traj: DataFrame containing coordinates of every trajectory in a file.
-        min_length: Minimum length of trajectory accepted.
-
-    Return:
-        DataFrame containing track_id and corresponding directionality values.
-    """
-    # Calculate directionality for all tracks
-
-    results = pd.DataFrame()
-
-    for track_id in all_traj["track_id"].unique():
-        single_traj = (
-            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
-        )
-        if len(single_traj) < min_length:
-            continue
-
-        # Calculate directionality for a single track
-
-        single_traj = single_traj.sort_values("frame")
-        start_point = single_traj.iloc[0][["x", "y"]].to_numpy()
-        end_point = single_traj.iloc[-1][["x", "y"]].to_numpy()
-
-        # Calculating Euclidean distance in 2D between start and end points
-        euclidean_distance = np.linalg.norm(end_point - start_point)
-
-        # Calculating the total path length in 2D
-        deltas = np.linalg.norm(np.diff(single_traj[["x", "y"]].values, axis=0), axis=1)
-        total_path_length = deltas.sum()
-
-        # Calculating Directionality
-        D = euclidean_distance / total_path_length if total_path_length != 0 else 0
-
-        # Create DataFrame to store results
-        df_tmp = pd.DataFrame({"track_id": [track_id], "directionality": [D]})
-
-        # Append results to output DataFrame
-        results = pd.concat([results, df_tmp])
-
-    return results
-
-
-def calculate_sliding_tamsd_with_slope(
+def calculate_sliding_alpha_from_tamsd(
     df: pd.DataFrame, window_size: int, step_size: int
 ):
     """Calculates time-averaged MSDs of all tracks in a given ROI using sliding windows and also calculates the slope of each MSD curve.
@@ -381,7 +298,7 @@ def calculate_sliding_tamsd_with_slope(
             {
                 "track_id": track_id,
                 "window_id": np.arange(len(slopes)),
-                "slope_slide": slopes,
+                "sliding_alpha": slopes,
             }
         )
 
@@ -427,11 +344,14 @@ def calculate_sliding_inst_diff_coeff(
             x_values = window_traj["x"].values
             y_values = window_traj["y"].values
 
-            # Calculate the squared difference between current and previous positions and multiply by squared pixel size to convert from pixels to um
-            squared_diff_in_um = (
-                np.square(x_values - np.roll(x_values, shift=1))
-                + np.square(y_values - np.roll(y_values, shift=1))
-            ) * np.square(pixel_size)
+            # Calculate the displacement between current and previous positions and convert from pixels to micrometers
+            displacement_x_um = (x_values - np.roll(x_values, shift=1)) * pixel_size
+            displacement_y_um = (y_values - np.roll(y_values, shift=1)) * pixel_size
+
+            # Calculate the squared difference in micrometers
+            squared_diff_in_um = np.square(displacement_x_um) + np.square(
+                displacement_y_um
+            )
 
             # Remove the first element because it does not have a previous point to compare to
             squared_diff_in_um = squared_diff_in_um[1:]
@@ -445,12 +365,146 @@ def calculate_sliding_inst_diff_coeff(
                     {
                         "track_id": [track_id],
                         "window_id": [window_id],
-                        "inst_diff_coeff_slide": [diff],
+                        "sliding_inst_diff_coeff": [diff],
                     }
                 )
 
                 # Append the results to the main list
                 results_list.append(track_results)
+
+            window_id += 1
+
+    # Concatenate all results into a single DataFrame
+    results = pd.concat(results_list, ignore_index=True)
+
+    return results
+
+
+def calculate_sliding_directionality(
+    df: pd.DataFrame, pixel_size: float, window_size: int, step_size: int
+):
+    """Calculates the directionality of all tracks in a given ROI using sliding windows.
+
+    Inputs:
+        df: DataFrame containing coordinates of all trajectories in an ROI, sorted by frame.
+        deltat: Time interval between frames in seconds.
+        pixel_size: Size of the pixel in one dimension in um.
+        window_size: Size of the sliding window.
+        step_size: Step size for sliding the window.
+
+    Return:
+        results: DataFrame containing track_id, window_id, and directionality for each window.
+    """
+    results_list = []
+
+    # Iterate over each unique track_id
+    for track_id in df["track_id"].unique():
+        single_traj = df[df["track_id"] == track_id].copy().sort_values(by="frame")
+
+        window_id = 0
+
+        # Loop over sliding windows
+        for i in range(0, len(single_traj) - window_size + 1, step_size):
+            window_traj = single_traj.iloc[
+                i : i + window_size
+            ]  # Get data for the current window
+
+            # Extract x and y values
+            x_values = window_traj["x"].values * pixel_size
+            y_values = window_traj["y"].values * pixel_size
+
+            # Calculate directionality for a single window
+            start_point = np.array([x_values[0], y_values[0]])
+            end_point = np.array([x_values[-1], y_values[-1]])
+
+            # Calculate Euclidean distance in 2D between start and end points
+            euclidean_distance = np.linalg.norm(end_point - start_point)
+
+            # Calculate the total path length in 2D
+            deltas = np.linalg.norm(
+                np.diff(np.column_stack((x_values, y_values)), axis=0), axis=1
+            )
+            total_path_length = deltas.sum()
+
+            # Calculate Directionality
+            D = euclidean_distance / total_path_length if total_path_length != 0 else 0
+
+            # Create a results DataFrame for the current track and window
+            track_results = pd.DataFrame(
+                {
+                    "track_id": [track_id],
+                    "window_id": [window_id],
+                    "sliding_directionality": [D],
+                }
+            )
+
+            # Append the results to the main list
+            results_list.append(track_results)
+
+            window_id += 1
+
+    # Concatenate all results into a single DataFrame
+    results = pd.concat(results_list, ignore_index=True)
+
+    return results
+
+
+def calculate_sliding_velocity(
+    df: pd.DataFrame, deltat: float, pixel_size: float, window_size: int, step_size: int
+):
+    """Calculates the velocity of all tracks in a given ROI using sliding windows.
+
+    Inputs:
+        df: DataFrame containing coordinates of all trajectories in an ROI, sorted by frame.
+        deltat: Time interval between frames in seconds.
+        pixel_size: Size of the pixel in one dimension in um.
+        window_size: Size of the sliding window.
+        step_size: Step size for sliding the window.
+
+    Return:
+        results: DataFrame containing track_id, window_id, and velocity for each window.
+    """
+    results_list = []
+
+    # Iterate over each unique track_id
+    for track_id in df["track_id"].unique():
+        single_traj = df[df["track_id"] == track_id].copy().sort_values(by="frame")
+
+        window_id = 0
+
+        # Loop over sliding windows
+        for i in range(0, len(single_traj) - window_size + 1, step_size):
+            window_traj = single_traj.iloc[
+                i : i + window_size
+            ]  # Get data for the current window
+
+            # Extract x and y values
+            x_values = window_traj["x"].values
+            y_values = window_traj["y"].values
+
+            # Calculate the total displacement between the first and last points in the window
+            displacement_x_um = (x_values[-1] - x_values[0]) * pixel_size
+            displacement_y_um = (y_values[-1] - y_values[0]) * pixel_size
+
+            # Calculate the total displacement in um
+            total_displacement_um = np.sqrt(
+                np.square(displacement_x_um) + np.square(displacement_y_um)
+            )
+
+            # Calculate the velocity
+            velocity = total_displacement_um / ((window_size - 1) * deltat)
+
+            # Create a results DataFrame for the current track and window
+            track_results = pd.DataFrame(
+                {
+                    "track_id": [track_id],
+                    "window_id": [window_id],
+                    "sliding_velocity": [velocity],
+                }
+            )
+
+            # Append the results to the main list
+            results_list.append(track_results)
 
             window_id += 1
 
