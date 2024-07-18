@@ -121,88 +121,6 @@ def calculate_alpha_from_tamsd(
         alpha_values.append((track_id, alpha))
 
     return pd.DataFrame(alpha_values, columns=["track_id", "alpha"])
-    
-
-def calculate_alpha_from_tamsd_plus_single_tamsd(
-    all_traj: pd.DataFrame,
-    pixel_size: float,
-    deltat: float,
-    min_points: int = 1,
-    min_length: int = 5,
-    percent_points=0.2,
-):
-    """Calculates the anomalous exponent alpha from MSD calculations for all tracks in a given ROI.
-
-    Inputs:
-        all_traj: DataFrame containing coordinates of every trajectory in an ROI, sorted by "frame".
-        pixel_size: Size of a pixel in micrometers.
-        deltat: Time interval between frames in seconds.
-        min_points: Minimum number of points to consider time-averaged MSD.
-        min_length: Minimum length of trajectory accepted.
-        percent_points: Percentage of points to consider for fitting the slope.
-
-    Return:
-        DataFrame containing track_id, alpha values, and MSD of the first lag.
-    """
-    # Function to calculate slope of fitted curve to tamsd values in log-log space. The function uses the first 20% of the track or a min of 5 points.
-    def get_alpha_20(traj):
-        num_points = max(min_length, int(traj.shape[0] * percent_points))
-        if traj.shape[0] < min_length:
-            return np.nan
-        model = LinearRegression()
-        x = np.log10(traj.loc[:, "lags"])
-        y = np.log10(traj.loc[:, "tamsd"])
-        model.fit(x.to_numpy().reshape(-1, 1)[:num_points], y.to_numpy()[:num_points])
-        return model.coef_.round(4)[0]
-
-    # Calculate time-averaged MSD for all tracks
-    results = pd.DataFrame()
-    for track_id in all_traj["track_id"].unique():
-        single_traj = (
-            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
-        )
-        if len(single_traj) < min_length:
-            continue
-
-        # Calculate time-averaged MSD for a single track
-        tvalues = single_traj["frame"].values
-        tvalues = tvalues[:, None] - tvalues
-        lags = np.arange(len(single_traj)) + 1
-
-        final_lags = []
-        tamsd = []
-
-        for lag in lags:
-            x, y = np.where(tvalues == lag)
-            if len(x) < min_points:
-                continue
-            tmp_tamsd = np.mean(
-                np.square(
-                    single_traj.iloc[x][["x", "y"]].values
-                    - single_traj.iloc[y][["x", "y"]].values
-                )
-            )
-            final_lags.append(lag)
-            tamsd.append(tmp_tamsd)
-
-        df_tmp = pd.DataFrame({"lags": final_lags, "tamsd": tamsd})
-        df_tmp["track_id"] = track_id
-        results = pd.concat([results, df_tmp])
-
-    # Calculate alpha and first lag MSD for each track
-    output = []
-    for track_id in results["track_id"].unique():
-        traj = results[results["track_id"] == track_id]
-        alpha = get_alpha_20(traj)
-        if not traj.empty:
-            first_lag_msd = (
-                traj["tamsd"].iloc[0] * (pixel_size**2) / deltat
-            )  # Convert first lag MSD to micrometers^2/sec
-        else:
-            first_lag_msd = np.nan
-        output.append((track_id, alpha, first_lag_msd))
-
-    return pd.DataFrame(output, columns=["track_id", "alpha", "first_lag_msd"])
 
 
 def calculate_directionality(all_traj: pd.DataFrame, min_length: int = 5):
@@ -309,8 +227,8 @@ def calculate_velocity(all_traj, deltat: float, pixel_size: float):
     return results
 
 
-def calculate_sliding_alpha_from_tamsd(
-    df: pd.DataFrame, window_size: int, step_size: int
+def calculate_sliding_tamsd_with_slope(
+    df: pd.DataFrame, window_size: int, step_size: int, max_lags: int = None
 ):
     """Calculates time-averaged MSDs of all tracks in a given ROI using sliding windows and also calculates the slope of each MSD curve.
 
@@ -318,27 +236,32 @@ def calculate_sliding_alpha_from_tamsd(
         df: DataFrame containing coordinates of all trajectories in an ROI, sorted by frame.
         window_size: Size of the sliding window.
         step_size: Step size for sliding the window.
+        max_lags: Maximum number of lags to consider for linear regression fitting.
 
     Return:
-        results: DataFrame containing track_id, window_id, and slope of each MSD curve for each window.
+        results: DataFrame containing track_id, window_id, slope, x_values, and y_values for each window.
     """
     results_list = []
 
     # Iterate over each unique track_id
     for track_id in df["track_id"].unique():
         single_traj = df[df["track_id"] == track_id].copy()
-        tvalues = single_traj["frame"].values
-        tvalues = tvalues[:, None] - tvalues
 
         window_index = []
         final_lags = []
         tamsd = []
+        x_values_list = []
+        y_values_list = []
 
         # Loop over sliding windows
         for i in range(0, len(single_traj) - window_size + 1, step_size):
             window_traj = single_traj.iloc[
                 i : i + window_size
             ]  # Get data for the current window
+            x_values = window_traj["x"].values
+            y_values = window_traj["y"].values
+            x_values_list.append(x_values)
+            y_values_list.append(y_values)
 
             # Calculate pair-wise differences within the window
             tvalues_window = window_traj["frame"].values
@@ -372,6 +295,12 @@ def calculate_sliding_alpha_from_tamsd(
             model = LinearRegression()
             x_values = window["lags"].values.reshape(-1, 1)
             y_values = window["tamsd"].values
+
+            # If max_lags is specified, use only the first max_lags lags
+            if max_lags is not None:
+                x_values = x_values[:max_lags]
+                y_values = y_values[:max_lags]
+
             model.fit(x_values, y_values)
             slopes.append(model.coef_[0])
 
@@ -380,7 +309,9 @@ def calculate_sliding_alpha_from_tamsd(
             {
                 "track_id": track_id,
                 "window_id": np.arange(len(slopes)),
-                "sliding_alpha": slopes,
+                "slope": slopes,
+                "x_values": x_values_list[: len(slopes)],
+                "y_values": y_values_list[: len(slopes)],
             }
         )
 
