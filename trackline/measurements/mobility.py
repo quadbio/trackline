@@ -407,7 +407,12 @@ def calculate_sliding_tamsd_with_slope(
 
 
 def calculate_sliding_alpha_from_tamsd_plus_single_tamsd(
-    df: pd.DataFrame, window_size: int, step_size: int, pixel_size: float, deltat: float
+    df: pd.DataFrame,
+    window_size: int,
+    step_size: int,
+    pixel_size: float,
+    deltat: float,
+    max_lags: int = None,
 ):
     """Calculates time-averaged MSDs of all tracks in a given ROI using sliding windows and extracts the slope of each MSD curve.
        Calculates average single displacement.
@@ -416,8 +421,10 @@ def calculate_sliding_alpha_from_tamsd_plus_single_tamsd(
         df: DataFrame containing coordinates of every trajectory in an ROI, sorted by "frame".
         window_size: Size of the sliding window.
         step_size: Step size for sliding the window.
+        max_lags: Maximum number of lags to consider for linear regression fitting.
         pixel_size: Size of a pixel in micrometers.
         deltat: Time interval between frames in seconds.
+
 
     Return:
         results: DataFrame containing track_id, window_id, the slope of each MSD curve and the tamsd at the first lag for each window.
@@ -474,6 +481,12 @@ def calculate_sliding_alpha_from_tamsd_plus_single_tamsd(
             model = LinearRegression()
             x_values = window["lags"].values.reshape(-1, 1)
             y_values = window["tamsd"].values
+
+            # If max_lags is specified, use only the first max_lags lags
+            if max_lags is not None:
+                x_values = x_values[:max_lags]
+                y_values = y_values[:max_lags]
+
             model.fit(x_values, y_values)
             slopes.append(model.coef_[0])
 
