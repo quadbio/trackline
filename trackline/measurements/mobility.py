@@ -440,12 +440,18 @@ def calculate_sliding_alpha_from_tamsd_plus_single_tamsd(
         window_index = []
         final_lags = []
         tamsd = []
+        x_values_list = []
+        y_values_list = []
 
         # Loop over sliding windows
         for i in range(0, len(single_traj) - window_size + 1, step_size):
             window_traj = single_traj.iloc[
                 i : i + window_size
             ]  # Get data for the current window
+            x_values = window_traj["x"].values
+            y_values = window_traj["y"].values
+            x_values_list.append(x_values)
+            y_values_list.append(y_values)
 
             # Calculate pair-wise differences within the window
             tvalues_window = window_traj["frame"].values
@@ -506,6 +512,8 @@ def calculate_sliding_alpha_from_tamsd_plus_single_tamsd(
                 "window_id": np.arange(len(slopes)),
                 "slope": slopes,
                 "single_displacement": first_lag_tamsd,  # Append first lag tamsd to results
+                "x_values": x_values_list[: len(slopes)],
+                "y_values": y_values_list[: len(slopes)],
             }
         )
 
