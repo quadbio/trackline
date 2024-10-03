@@ -2,6 +2,7 @@ import trackline
 import pandas as pd
 import numpy as np
 from sklearn.linear_model import LinearRegression
+from scipy.spatial import distance
 
 
 def calculate_inst_diff_coeff(all_traj: pd.DataFrame, deltat: float, pixel_size: float):
@@ -715,6 +716,68 @@ def calculate_sliding_velocity(
                     "track_id": [track_id],
                     "window_id": [window_id],
                     "sliding_velocity": [velocity],
+                }
+            )
+
+            # Append the results to the main list
+            results_list.append(track_results)
+
+            window_id += 1
+
+    # Concatenate all results into a single DataFrame
+    results = pd.concat(results_list, ignore_index=True)
+
+    return results
+
+
+def calculate_sliding_distance_to_origin_and_nucleus(
+    df: pd.DataFrame, pixel_size: float, window_size: int, step_size: int
+):
+    """Calculates the distance to origin (center of first window) and distance to nucleus for all tracks using sliding windows.
+
+    Inputs:
+        df: DataFrame containing coordinates of all trajectories in an ROI, sorted by frame.
+        pixel_size: Size of the pixel in one dimension in um.
+        window_size: Size of the sliding window.
+        step_size: Step size for sliding the window.
+
+    Return:
+        results: DataFrame containing track_id, window_id, sliding_dist_origin, and sliding_dist_nucleus for each window.
+    """
+    results_list = []
+
+    # Iterate over each unique track_id
+    for track_id in df["track_id"].unique():
+        single_traj = df[df["track_id"] == track_id].copy().sort_values(by="frame")
+
+        # Calculate the origin as the center of the first window
+        first_window = single_traj.iloc[:window_size]
+        first_center = np.mean(first_window[["x", "y"]].values * pixel_size, axis=0)
+
+        window_id = 0
+
+        # Loop over sliding windows
+        for i in range(0, len(single_traj) - window_size + 1, step_size):
+            window_traj = single_traj.iloc[i : i + window_size]  # Current window data
+
+            # Calculate the center of the current window
+            current_center = np.mean(
+                window_traj[["x", "y"]].values * pixel_size, axis=0
+            )
+
+            # Calculate the Euclidean distance between current center and first window center
+            dist_origin = distance.euclidean(current_center, first_center)
+
+            # Calculate mean distance to nucleus for the current window
+            dist_nucleus = window_traj["distance_nucleus"].mean()
+
+            # Create a results DataFrame for the current track and window
+            track_results = pd.DataFrame(
+                {
+                    "track_id": [track_id],
+                    "window_id": [window_id],
+                    "sliding_dist_origin": [dist_origin],
+                    "sliding_dist_nucleus": [dist_nucleus],
                 }
             )
 
