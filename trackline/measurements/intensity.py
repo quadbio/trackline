@@ -95,7 +95,7 @@ def cyto_int_norm(all_traj, min_length=5):
 
     Returns:
         DataFrame with:
-            - Normalized spot intensities (act_int_norm, tub_int_norm)
+            - Normalized intensities as lists per track (act_int_norm_list, tub_int_norm_list)
             - Average normalized intensities per track (ave_act_int_norm, ave_tub_int_norm)
     """
     # Initialize list to store spot-level results
@@ -133,33 +133,37 @@ def cyto_int_norm(all_traj, min_length=5):
         spot_df[["act_int", "tub_int"]]
     )
 
-    # Calculate average normalized intensities per track
-    track_ave_intensity = (
-        spot_df.groupby("track_id")[["act_int_norm", "tub_int_norm"]]
-        .mean()
-        .reset_index()
-    )
-    track_ave_intensity.rename(
-        columns={
-            "act_int_norm": "ave_act_int_norm",
-            "tub_int_norm": "ave_tub_int_norm",
-        },
-        inplace=True,
-    )
+    # Now, create lists for each track_id containing the normalized intensities
+    track_results = []
 
-    # Merge average normalized intensities back into the spot-level DataFrame
-    spot_df = spot_df.merge(track_ave_intensity, on="track_id", how="left")
+    # Group by track_id to collect all normalized intensities into lists
+    for track_id, group in spot_df.groupby("track_id"):
+        act_int_norm_list = group["act_int_norm"].tolist()
+        tub_int_norm_list = group["tub_int_norm"].tolist()
 
-    # Return only necessary columns: track_id, act_int_norm, tub_int_norm, ave_act_int_norm, ave_tub_int_norm
-    result_df = spot_df[
+        ave_act_int_norm = group["act_int_norm"].mean()
+        ave_tub_int_norm = group["tub_int_norm"].mean()
+
+        track_results.append(
+            {
+                "track_id": track_id,
+                "act_int_norm": act_int_norm_list,
+                "tub_int_norm": tub_int_norm_list,
+                "ave_act_int_norm": ave_act_int_norm,
+                "ave_tub_int_norm": ave_tub_int_norm,
+            }
+        )
+
+    # Convert the track-level results to DataFrame
+    track_level_df = pd.DataFrame(track_results)
+
+    # Return the track-level DataFrame with both the lists and averages
+    return track_level_df[
         [
             "track_id",
-            "frame",
             "act_int_norm",
             "tub_int_norm",
             "ave_act_int_norm",
             "ave_tub_int_norm",
         ]
     ]
-
-    return result_df
