@@ -3,6 +3,7 @@ import scanpy as sc
 import pandas as pd
 import anndata as ad
 import numpy as np
+from sklearn.preprocessing import StandardScaler
 
 
 def ave_track_int_norm(all_traj, min_length=5):
@@ -81,3 +82,84 @@ def ave_track_int_norm(all_traj, min_length=5):
         results = pd.concat([results, roi_processed_df])
 
     return results
+
+
+def cyto_int_norm(all_traj, min_length=5):
+    """
+    Calculates normalized actin and tubulin spot intensities over all tracks in a file
+    for both average track values and individual spots.
+
+    Inputs:
+        all_traj: DataFrame containing spot intensities and track information.
+        min_length: Minimum length of trajectory accepted.
+
+    Returns:
+        DataFrame with:
+            - Normalized spot intensities (act_int_norm, tub_int_norm)
+            - Average normalized intensities per track (ave_act_int_norm, ave_tub_int_norm)
+    """
+    # Initialize list to store spot-level results
+    spot_results = []
+
+    # Iterate over each unique track
+    for track_id in all_traj["track_id"].unique():
+        single_traj = (
+            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
+        )
+
+        if len(single_traj) < min_length:
+            continue
+
+        # Add all spot-level intensities to spot-level results
+        for _, row in single_traj.iterrows():
+            spot_results.append(
+                {
+                    "track_id": track_id,
+                    "frame": row["frame"],
+                    "act_int": row["mean_actin_intensity"],
+                    "tub_int": row["mean_tubulin_intensity"],
+                }
+            )
+
+    # Convert spot-level results to DataFrame
+    spot_df = pd.DataFrame(spot_results)
+
+    # Debugging: Print shape of spot_df
+    print(f"spot_df shape: {spot_df.shape}")
+
+    # Normalize intensities with StandardScaler (only for spots)
+    scaler = StandardScaler()
+    spot_df[["act_int_norm", "tub_int_norm"]] = scaler.fit_transform(
+        spot_df[["act_int", "tub_int"]]
+    )
+
+    # Calculate average normalized intensities per track
+    track_ave_intensity = (
+        spot_df.groupby("track_id")[["act_int_norm", "tub_int_norm"]]
+        .mean()
+        .reset_index()
+    )
+    track_ave_intensity.rename(
+        columns={
+            "act_int_norm": "ave_act_int_norm",
+            "tub_int_norm": "ave_tub_int_norm",
+        },
+        inplace=True,
+    )
+
+    # Merge average normalized intensities back into the spot-level DataFrame
+    spot_df = spot_df.merge(track_ave_intensity, on="track_id", how="left")
+
+    # Return only necessary columns: track_id, act_int_norm, tub_int_norm, ave_act_int_norm, ave_tub_int_norm
+    result_df = spot_df[
+        [
+            "track_id",
+            "frame",
+            "act_int_norm",
+            "tub_int_norm",
+            "ave_act_int_norm",
+            "ave_tub_int_norm",
+        ]
+    ]
+
+    return result_df
