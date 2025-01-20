@@ -125,7 +125,7 @@ def cyto_int_norm(all_traj, min_length=5):
     spot_df = pd.DataFrame(spot_results)
 
     # Debugging: Print shape of spot_df
-    print(f"spot_df shape: {spot_df.shape}")
+    # print(f"spot_df shape: {spot_df.shape}")
 
     # Normalize intensities with StandardScaler (only for spots)
     scaler = StandardScaler()
