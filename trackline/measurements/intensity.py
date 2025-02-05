@@ -118,6 +118,7 @@ def cyto_int_norm(all_traj, min_length=5):
                     "frame": row["frame"],
                     "act_int": row["mean_actin_intensity"],
                     "tub_int": row["mean_tubulin_intensity"],
+                    "cell_comp": row["cell_comp"],
                 }
             )
 
@@ -140,6 +141,7 @@ def cyto_int_norm(all_traj, min_length=5):
     for track_id, group in spot_df.groupby("track_id"):
         act_int_norm_list = group["act_int_norm"].tolist()
         tub_int_norm_list = group["tub_int_norm"].tolist()
+        cell_comp_list = group["cell_comp"].tolist()
 
         ave_act_int_norm = group["act_int_norm"].mean()
         ave_tub_int_norm = group["tub_int_norm"].mean()
@@ -151,6 +153,7 @@ def cyto_int_norm(all_traj, min_length=5):
                 "tub_int_norm": tub_int_norm_list,
                 "ave_act_int_norm": ave_act_int_norm,
                 "ave_tub_int_norm": ave_tub_int_norm,
+                "cell_comp": cell_comp_list,
             }
         )
 
@@ -165,5 +168,6 @@ def cyto_int_norm(all_traj, min_length=5):
             "tub_int_norm",
             "ave_act_int_norm",
             "ave_tub_int_norm",
+            "cell_comp",
         ]
     ]
