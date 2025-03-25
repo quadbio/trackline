@@ -171,3 +171,65 @@ def cyto_int_norm(all_traj, min_length=5):
             "cell_comp",
         ]
     ]
+
+
+def cyto_int_norm_whole_tracks(all_traj, min_length=5):
+    """
+    Calculates normalized actin and tubulin spot intensities over all tracks in a file
+    for both average track values and individual spots.
+
+    Inputs:
+        all_traj: DataFrame containing spot intensities and track information.
+        min_length: Minimum length of trajectory accepted.
+
+    Returns:
+        DataFrame with:
+            - Normalized intensities (act_int_norm, tub_int_norm)
+            - Average normalized intensities per track (ave_act_int_norm, ave_tub_int_norm)
+    """
+    # Initialize list to store track-level results
+    track_results = []
+
+    # Iterate over each unique track
+    for track_id in all_traj["track_id"].unique():
+        single_traj = (
+            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
+        )
+
+        if len(single_traj) < min_length:
+            continue
+
+        # Normalize intensities with StandardScaler (only for spots in the track)
+        scaler = StandardScaler()
+        single_traj[["act_int_norm", "tub_int_norm"]] = scaler.fit_transform(
+            single_traj[["mean_actin_intensity", "mean_tubulin_intensity"]]
+        )
+
+        # Calculate average normalized intensities for this track
+        ave_act_int_norm = single_traj["act_int_norm"].mean()
+        ave_tub_int_norm = single_traj["tub_int_norm"].mean()
+
+        # Add track-level results (no lists, just individual values)
+        track_results.append(
+            {
+                "track_id": track_id,
+                "act_int_norm": single_traj["act_int_norm"].values,
+                "tub_int_norm": single_traj["tub_int_norm"].values,
+                "ave_act_int_norm": ave_act_int_norm,
+                "ave_tub_int_norm": ave_tub_int_norm,
+            }
+        )
+
+    # Convert the track-level results to DataFrame
+    track_level_df = pd.DataFrame(track_results)
+
+    # Return the track-level DataFrame with both the individual intensities and averages
+    return track_level_df[
+        [
+            "track_id",
+            "act_int_norm",
+            "tub_int_norm",
+            "ave_act_int_norm",
+            "ave_tub_int_norm",
+        ]
+    ]
