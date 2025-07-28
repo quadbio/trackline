@@ -1,7 +1,5 @@
 import trackline
-import scanpy as sc
 import pandas as pd
-import anndata as ad
 import numpy as np
 from sklearn.preprocessing import StandardScaler
 
@@ -97,11 +95,11 @@ def cyto_int_norm(all_traj, min_length=5):
         DataFrame with:
             - Normalized intensities as lists per track (act_int_norm_list, tub_int_norm_list)
             - Average normalized intensities per track (ave_act_int_norm, ave_tub_int_norm)
+            - Optionally includes cell_comp if present in input
     """
-    # Initialize list to store spot-level results
+    has_cell_comp = "cell_comp" in all_traj.columns
     spot_results = []
 
-    # Iterate over each unique track
     for track_id in all_traj["track_id"].unique():
         single_traj = (
             all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
@@ -110,67 +108,55 @@ def cyto_int_norm(all_traj, min_length=5):
         if len(single_traj) < min_length:
             continue
 
-        # Add all spot-level intensities to spot-level results
         for _, row in single_traj.iterrows():
-            spot_results.append(
-                {
-                    "track_id": track_id,
-                    "frame": row["frame"],
-                    "act_int": row["mean_actin_intensity"],
-                    "tub_int": row["mean_tubulin_intensity"],
-                    "cell_comp": row["cell_comp"],
-                }
-            )
+            spot = {
+                "track_id": track_id,
+                "frame": row["frame"],
+                "act_int": row["mean_actin_intensity"],
+                "tub_int": row["mean_tubulin_intensity"],
+            }
+            if has_cell_comp:
+                spot["cell_comp"] = row["cell_comp"]
 
-    # Convert spot-level results to DataFrame
+            spot_results.append(spot)
+
     spot_df = pd.DataFrame(spot_results)
 
-    # Debugging: Print shape of spot_df
-    # print(f"spot_df shape: {spot_df.shape}")
-
-    # Normalize intensities with StandardScaler (only for spots)
+    # Normalize
     scaler = StandardScaler()
     spot_df[["act_int_norm", "tub_int_norm"]] = scaler.fit_transform(
         spot_df[["act_int", "tub_int"]]
     )
 
-    # Now, create lists for each track_id containing the normalized intensities
     track_results = []
-
-    # Group by track_id to collect all normalized intensities into lists
     for track_id, group in spot_df.groupby("track_id"):
-        act_int_norm_list = group["act_int_norm"].tolist()
-        tub_int_norm_list = group["tub_int_norm"].tolist()
-        cell_comp_list = group["cell_comp"].tolist()
+        track_data = {
+            "track_id": track_id,
+            "act_int_norm": group["act_int_norm"].tolist(),
+            "tub_int_norm": group["tub_int_norm"].tolist(),
+            "ave_act_int_norm": group["act_int_norm"].mean(),
+            "ave_tub_int_norm": group["tub_int_norm"].mean(),
+        }
 
-        ave_act_int_norm = group["act_int_norm"].mean()
-        ave_tub_int_norm = group["tub_int_norm"].mean()
+        if has_cell_comp:
+            track_data["cell_comp"] = group["cell_comp"].tolist()
 
-        track_results.append(
-            {
-                "track_id": track_id,
-                "act_int_norm": act_int_norm_list,
-                "tub_int_norm": tub_int_norm_list,
-                "ave_act_int_norm": ave_act_int_norm,
-                "ave_tub_int_norm": ave_tub_int_norm,
-                "cell_comp": cell_comp_list,
-            }
-        )
+        track_results.append(track_data)
 
-    # Convert the track-level results to DataFrame
     track_level_df = pd.DataFrame(track_results)
 
-    # Return the track-level DataFrame with both the lists and averages
-    return track_level_df[
-        [
-            "track_id",
-            "act_int_norm",
-            "tub_int_norm",
-            "ave_act_int_norm",
-            "ave_tub_int_norm",
-            "cell_comp",
-        ]
+    # Only return 'cell_comp' column if it exists
+    columns = [
+        "track_id",
+        "act_int_norm",
+        "tub_int_norm",
+        "ave_act_int_norm",
+        "ave_tub_int_norm",
     ]
+    if has_cell_comp:
+        columns.append("cell_comp")
+
+    return track_level_df[columns]
 
 
 def cyto_int_norm_whole_tracks(all_traj, min_length=5):

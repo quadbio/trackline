@@ -407,126 +407,6 @@ def calculate_sliding_tamsd_with_slope(
     return results
 
 
-def calculate_sliding_alpha_from_tamsd_plus_single_tamsd(
-    df: pd.DataFrame,
-    window_size: int,
-    step_size: int,
-    pixel_size: float,
-    deltat: float,
-    max_lags: int = None,
-):
-    """Calculates time-averaged MSDs of all tracks in a given ROI using sliding windows and extracts the slope of each MSD curve.
-       Calculates average single displacement.
-
-    Inputs:
-        df: DataFrame containing coordinates of every trajectory in an ROI, sorted by "frame".
-        window_size: Size of the sliding window.
-        step_size: Step size for sliding the window.
-        max_lags: Maximum number of lags to consider for linear regression fitting.
-        pixel_size: Size of a pixel in micrometers.
-        deltat: Time interval between frames in seconds.
-
-
-    Return:
-        results: DataFrame containing track_id, window_id, the slope of each MSD curve and the tamsd at the first lag for each window.
-    """
-    results_list = []
-
-    # Iterate over each unique track_id
-    for track_id in df["track_id"].unique():
-        single_traj = df[df["track_id"] == track_id].copy()
-        tvalues = single_traj["frame"].values
-        tvalues = tvalues[:, None] - tvalues
-
-        window_index = []
-        final_lags = []
-        tamsd = []
-        x_values_list = []
-        y_values_list = []
-
-        # Loop over sliding windows
-        for i in range(0, len(single_traj) - window_size + 1, step_size):
-            window_traj = single_traj.iloc[
-                i : i + window_size
-            ]  # Get data for the current window
-            x_values = window_traj["x"].values
-            y_values = window_traj["y"].values
-            x_values_list.append(x_values)
-            y_values_list.append(y_values)
-
-            # Calculate pair-wise differences within the window
-            tvalues_window = window_traj["frame"].values
-            tvalues_window = tvalues_window[:, None] - tvalues_window
-
-            for lag in range(1, len(window_traj) + 1):
-                x, y = np.where(tvalues_window == lag)
-
-                if len(x) < 2:  # Skip if less than 2 points in the window for given lag
-                    continue
-
-                tmp_tamsd = np.mean(
-                    np.square(
-                        window_traj.iloc[x][["x", "y"]].values
-                        - window_traj.iloc[y][["x", "y"]].values
-                    )
-                )
-
-                final_lags.append(lag)
-                tamsd.append(tmp_tamsd)
-                window_index.append(i)
-
-        # Create DataFrame with time-averaged MSDs for the current track
-        df_window = pd.DataFrame(
-            {"window_index": window_index, "lags": final_lags, "tamsd": tamsd}
-        )
-
-        # Calculate the slope for each window using linear regression
-        slopes = []
-        first_lag_tamsd = []  # To store the tamsd for the first lag (lag == 1)
-
-        for i, window in df_window.groupby("window_index"):
-            model = LinearRegression()
-            x_values = window["lags"].values.reshape(-1, 1)
-            y_values = window["tamsd"].values
-
-            # If max_lags is specified, use only the first max_lags lags
-            if max_lags is not None:
-                x_values = x_values[:max_lags]
-                y_values = y_values[:max_lags]
-
-            model.fit(x_values, y_values)
-            slopes.append(model.coef_[0])
-
-            # Find tamsd for the first lag
-            first_lag_value = window[window["lags"] == 1]["tamsd"].values
-            if len(first_lag_value) > 0:
-                first_lag_tamsd.append(first_lag_value[0])
-            else:
-                first_lag_tamsd.append(
-                    np.nan
-                )  # Handle case where there's no first lag value
-
-        # Create a results DataFrame for the current track
-        track_results = pd.DataFrame(
-            {
-                "track_id": track_id,
-                "window_id": np.arange(len(slopes)),
-                "sliding_alpha": slopes,
-                "single_displacement": first_lag_tamsd,  # Append first lag tamsd to results
-                "x": x_values_list[: len(slopes)],
-                "y": y_values_list[: len(slopes)],
-            }
-        )
-
-        # Append the results to the main list
-        results_list.append(track_results)
-
-    # Concatenate all results into a single DataFrame
-    results = pd.concat(results_list, ignore_index=True)
-
-    return results
-
-
 def calculate_sliding_inst_diff_coeff(
     df: pd.DataFrame, deltat: float, pixel_size: float, window_size: int, step_size: int
 ):
@@ -790,3 +670,130 @@ def calculate_sliding_distance_to_origin_and_nucleus(
     results = pd.concat(results_list, ignore_index=True)
 
     return results
+
+
+def mobility_calculations(
+    df: pd.DataFrame,
+    deltat: float,
+    pixel_size: float = 0.134,
+    window_size: int = 5,
+    step_size: int = 1,
+    max_lags: int = 3,
+) -> pd.DataFrame:
+    """
+    Combines multiple sliding window analyses:
+    - TAMSD slope
+    - Instantaneous diffusion coefficient
+    - Directionality
+    - Velocity
+    - Distance to origin and nucleus
+
+    Parameters:
+        df: DataFrame with trajectory data.
+        deltat: Time between frames (in seconds).
+        pixel_size: Microns per pixel.
+        window_size: Size of sliding window.
+        step_size: Step size for sliding.
+        max_lags: Number of lags to use in TAMSD slope calculation.
+
+    Returns:
+        Combined DataFrame with results per track and window.
+    """
+    all_results = []
+
+    for track_id in df["track_id"].unique():
+        traj = df[df["track_id"] == track_id].copy().sort_values("frame")
+        if len(traj) < window_size:
+            continue
+
+        # Distance to origin setup
+        first_center = np.mean(
+            traj.iloc[:window_size][["x", "y"]].values * pixel_size, axis=0
+        )
+
+        window_data = []
+
+        for i in range(0, len(traj) - window_size + 1, step_size):
+            window = traj.iloc[i : i + window_size]
+            frames = window["frame"].values
+            x = window["x"].values
+            y = window["y"].values
+
+            center = np.mean(window[["x", "y"]].values * pixel_size, axis=0)
+            dist_origin = distance.euclidean(center, first_center)
+            dist_nucleus = (
+                window["distance_nucleus"].mean()
+                if "distance_nucleus" in window.columns
+                else np.nan
+            )
+
+            # Directionality
+            start, end = (
+                np.array([x[0], y[0]]) * pixel_size,
+                np.array([x[-1], y[-1]]) * pixel_size,
+            )
+            euclidean = np.linalg.norm(end - start)
+            path_length = np.linalg.norm(
+                np.diff(np.column_stack((x, y)) * pixel_size, axis=0), axis=1
+            ).sum()
+            directionality = euclidean / path_length if path_length != 0 else 0
+
+            # Velocity
+            displacement_um = np.linalg.norm((end - start))
+            velocity = displacement_um / ((window_size - 1) * deltat)
+
+            # Instantaneous diffusion
+            dx = np.diff(x) * pixel_size
+            dy = np.diff(y) * pixel_size
+            squared_disp = dx**2 + dy**2
+            inst_diff = (
+                np.mean(squared_disp) / (4 * deltat)
+                if len(squared_disp) > 0
+                else np.nan
+            )
+
+            # TAMSD
+            tvalues = frames[:, None] - frames
+            lags = []
+            msds = []
+            for lag in range(1, window_size):
+                idx_x, idx_y = np.where(tvalues == lag)
+                if len(idx_x) < 2:
+                    continue
+                squared_diffs = np.square(
+                    window.iloc[idx_x][["x", "y"]].values
+                    - window.iloc[idx_y][["x", "y"]].values
+                )
+                msd = np.mean(np.sum(squared_diffs, axis=1))
+                lags.append(lag)
+                msds.append(msd)
+
+            if len(lags) >= 2:
+                x_fit = (
+                    np.array(lags[:max_lags]).reshape(-1, 1)
+                    if max_lags
+                    else np.array(lags).reshape(-1, 1)
+                )
+                y_fit = np.array(msds[:max_lags]) if max_lags else np.array(msds)
+                model = LinearRegression().fit(x_fit, y_fit)
+                slope = model.coef_[0]
+            else:
+                slope = np.nan
+
+            window_data.append(
+                {
+                    "track_id": track_id,
+                    "window_id": i,
+                    "sliding_alpha": slope,
+                    "sliding_inst_diff_coeff": inst_diff,
+                    "sliding_directionality": directionality,
+                    "sliding_velocity": velocity,
+                    "sliding_dist_origin": dist_origin,
+                    "sliding_dist_nucleus": dist_nucleus,
+                }
+            )
+
+        if window_data:
+            all_results.append(pd.DataFrame(window_data))
+
+    return pd.concat(all_results, ignore_index=True)
