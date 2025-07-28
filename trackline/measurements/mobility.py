@@ -392,9 +392,9 @@ def calculate_sliding_tamsd_with_slope(
             {
                 "track_id": track_id,
                 "window_id": np.arange(len(slopes)),
-                "slope": slopes,
-                "x_values": x_values_list[: len(slopes)],
-                "y_values": y_values_list[: len(slopes)],
+                "sliding_alpha": slopes,
+                "x": x_values_list[: len(slopes)],
+                "y": y_values_list[: len(slopes)],
             }
         )
 
@@ -511,10 +511,10 @@ def calculate_sliding_alpha_from_tamsd_plus_single_tamsd(
             {
                 "track_id": track_id,
                 "window_id": np.arange(len(slopes)),
-                "slope": slopes,
+                "sliding_alpha": slopes,
                 "single_displacement": first_lag_tamsd,  # Append first lag tamsd to results
-                "x_values": x_values_list[: len(slopes)],
-                "y_values": y_values_list[: len(slopes)],
+                "x": x_values_list[: len(slopes)],
+                "y": y_values_list[: len(slopes)],
             }
         )
 
