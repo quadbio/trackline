@@ -313,30 +313,11 @@ def calculate_velocity(all_traj, deltat: float, pixel_size: float):
 def mobility_calculations(
     df: pd.DataFrame,
     deltat: float,
-    pixel_size: float = 0.134,
-    window_size: int = 5,
-    step_size: int = 1,
-    max_lags: int = 3,
+    pixel_size: float,
+    window_size: int,
+    step_size: int,
+    max_lags: int,
 ) -> pd.DataFrame:
-    """
-    Combines multiple sliding window analyses:
-    - TAMSD slope
-    - Instantaneous diffusion coefficient
-    - Directionality
-    - Velocity
-    - Distance to origin and nucleus
-
-    Parameters:
-        df: DataFrame with trajectory data.
-        deltat: Time between frames (in seconds).
-        pixel_size: Microns per pixel.
-        window_size: Size of sliding window.
-        step_size: Step size for sliding.
-        max_lags: Number of lags to use in TAMSD slope calculation.
-
-    Returns:
-        Combined DataFrame with results per track and window.
-    """
     all_results = []
 
     for track_id in df["track_id"].unique():
@@ -344,7 +325,6 @@ def mobility_calculations(
         if len(traj) < window_size:
             continue
 
-        # Distance to origin setup
         first_center = np.mean(
             traj.iloc[:window_size][["x", "y"]].values * pixel_size, axis=0
         )
@@ -365,7 +345,6 @@ def mobility_calculations(
                 else np.nan
             )
 
-            # Directionality
             start, end = (
                 np.array([x[0], y[0]]) * pixel_size,
                 np.array([x[-1], y[-1]]) * pixel_size,
@@ -376,11 +355,9 @@ def mobility_calculations(
             ).sum()
             directionality = euclidean / path_length if path_length != 0 else 0
 
-            # Velocity
-            displacement_um = np.linalg.norm((end - start))
+            displacement_um = np.linalg.norm(end - start)
             velocity = displacement_um / ((window_size - 1) * deltat)
 
-            # Instantaneous diffusion
             dx = np.diff(x) * pixel_size
             dy = np.diff(y) * pixel_size
             squared_disp = dx**2 + dy**2
@@ -390,7 +367,7 @@ def mobility_calculations(
                 else np.nan
             )
 
-            # TAMSD
+            # TAMSD calculations
             tvalues = frames[:, None] - frames
             lags = []
             msds = []
@@ -407,19 +384,17 @@ def mobility_calculations(
                 lags.append(lag)
                 msds.append(msd)
 
-            # Fit in log-log space to extract anomalous exponent (alpha)
             if len(lags) >= 2:
                 lags_arr = np.array(lags[:max_lags]) if max_lags else np.array(lags)
                 msds_arr = np.array(msds[:max_lags]) if max_lags else np.array(msds)
 
-                # Ensure values are positive before taking log
                 valid_idx = (lags_arr > 0) & (msds_arr > 0)
                 log_lags = np.log(lags_arr[valid_idx]).reshape(-1, 1)
                 log_msds = np.log(msds_arr[valid_idx])
 
                 if len(log_lags) >= 2:
                     model = LinearRegression().fit(log_lags, log_msds)
-                    slope = model.coef_[0]  # This is your alpha
+                    slope = model.coef_[0]  # alpha
                 else:
                     slope = np.nan
             else:
@@ -435,6 +410,8 @@ def mobility_calculations(
                     "sliding_velocity": velocity,
                     "sliding_dist_origin": dist_origin,
                     "sliding_dist_nucleus": dist_nucleus,
+                    "x": list(x),  # packed as list
+                    "y": list(y),  # packed as list
                 }
             )
 
