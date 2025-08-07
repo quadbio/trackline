@@ -394,6 +394,7 @@ def mobility_calculations(
             tvalues = frames[:, None] - frames
             lags = []
             msds = []
+
             for lag in range(1, window_size):
                 idx_x, idx_y = np.where(tvalues == lag)
                 if len(idx_x) < 2:
@@ -406,15 +407,21 @@ def mobility_calculations(
                 lags.append(lag)
                 msds.append(msd)
 
+            # Fit in log-log space to extract anomalous exponent (alpha)
             if len(lags) >= 2:
-                x_fit = (
-                    np.array(lags[:max_lags]).reshape(-1, 1)
-                    if max_lags
-                    else np.array(lags).reshape(-1, 1)
-                )
-                y_fit = np.array(msds[:max_lags]) if max_lags else np.array(msds)
-                model = LinearRegression().fit(x_fit, y_fit)
-                slope = model.coef_[0]
+                lags_arr = np.array(lags[:max_lags]) if max_lags else np.array(lags)
+                msds_arr = np.array(msds[:max_lags]) if max_lags else np.array(msds)
+
+                # Ensure values are positive before taking log
+                valid_idx = (lags_arr > 0) & (msds_arr > 0)
+                log_lags = np.log(lags_arr[valid_idx]).reshape(-1, 1)
+                log_msds = np.log(msds_arr[valid_idx])
+
+                if len(log_lags) >= 2:
+                    model = LinearRegression().fit(log_lags, log_msds)
+                    slope = model.coef_[0]  # This is your alpha
+                else:
+                    slope = np.nan
             else:
                 slope = np.nan
 
