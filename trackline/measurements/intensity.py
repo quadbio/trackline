@@ -159,58 +159,52 @@ def cyto_int_norm(all_traj, min_length=5):
     return track_level_df[columns]
 
 
-def cyto_int_norm_whole_tracks(all_traj, min_length=5):
+def cyto_int_norm_whole_tracks(
+    all_traj: pd.DataFrame, min_length: int = 5
+) -> pd.DataFrame:
     """
-    Calculates normalized actin and tubulin spot intensities over all tracks in a file
-    for both average track values and individual spots.
+    Normalizes actin and tubulin spot intensities across the entire file.
+    Computes average normalized intensities per track for tracks longer than `min_length`.
 
-    Inputs:
-        all_traj: DataFrame containing spot intensities and track information.
-        min_length: Minimum length of trajectory accepted.
+    Parameters:
+        all_traj (pd.DataFrame): DataFrame with columns including 'track_id',
+                                 'frame', 'mean_actin_intensity', and 'mean_tubulin_intensity'.
+        min_length (int): Minimum number of spots required for a track to be included.
 
     Returns:
-        DataFrame with:
-            - Normalized intensities (act_int_norm, tub_int_norm)
-            - Average normalized intensities per track (ave_act_int_norm, ave_tub_int_norm)
+        pd.DataFrame: One row per track, containing:
+            - track_id
+            - act_int_norm: list of normalized actin intensities
+            - tub_int_norm: list of normalized tubulin intensities
+            - ave_act_int_norm: mean normalized actin intensity for the track
+            - ave_tub_int_norm: mean normalized tubulin intensity for the track
     """
-    # Initialize list to store track-level results
+
+    # Global normalization across all spots
+    scaler = StandardScaler()
+    all_traj[["act_int_norm", "tub_int_norm"]] = scaler.fit_transform(
+        all_traj[["mean_actin_intensity", "mean_tubulin_intensity"]]
+    )
+
     track_results = []
 
-    # Iterate over each unique track
-    for track_id in all_traj["track_id"].unique():
-        single_traj = (
-            all_traj[all_traj["track_id"] == track_id].copy().sort_values(by="frame")
-        )
-
-        if len(single_traj) < min_length:
+    # Group by track
+    for track_id, group in all_traj.groupby("track_id"):
+        group_sorted = group.sort_values(by="frame")
+        if len(group_sorted) < min_length:
             continue
 
-        # Normalize intensities with StandardScaler (only for spots in the track)
-        scaler = StandardScaler()
-        single_traj[["act_int_norm", "tub_int_norm"]] = scaler.fit_transform(
-            single_traj[["mean_actin_intensity", "mean_tubulin_intensity"]]
-        )
-
-        # Calculate average normalized intensities for this track
-        ave_act_int_norm = single_traj["act_int_norm"].mean()
-        ave_tub_int_norm = single_traj["tub_int_norm"].mean()
-
-        # Add track-level results (no lists, just individual values)
         track_results.append(
             {
                 "track_id": track_id,
-                "act_int_norm": single_traj["act_int_norm"].values,
-                "tub_int_norm": single_traj["tub_int_norm"].values,
-                "ave_act_int_norm": ave_act_int_norm,
-                "ave_tub_int_norm": ave_tub_int_norm,
+                "act_int_norm": group_sorted["act_int_norm"].values,
+                "tub_int_norm": group_sorted["tub_int_norm"].values,
+                "ave_act_int_norm": group_sorted["act_int_norm"].mean(),
+                "ave_tub_int_norm": group_sorted["tub_int_norm"].mean(),
             }
         )
 
-    # Convert the track-level results to DataFrame
-    track_level_df = pd.DataFrame(track_results)
-
-    # Return the track-level DataFrame with both the individual intensities and averages
-    return track_level_df[
+    return pd.DataFrame(track_results)[
         [
             "track_id",
             "act_int_norm",
