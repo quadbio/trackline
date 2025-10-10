@@ -419,3 +419,120 @@ def mobility_calculations(
             all_results.append(pd.DataFrame(window_data))
 
     return pd.concat(all_results, ignore_index=True)
+
+
+def mobility_calculations_improv(
+    df: pd.DataFrame,
+    deltat: float,
+    pixel_size: float,
+    window_size: int,
+    step_size: int,
+    max_lags: int,
+) -> pd.DataFrame:
+    all_results = []
+
+    for track_id in df["track_id"].unique():
+        traj = df[df["track_id"] == track_id].copy().sort_values("frame")
+        if len(traj) < window_size:
+            continue
+
+        first_center = np.mean(
+            traj.iloc[:window_size][["x", "y"]].values * pixel_size, axis=0
+        )
+
+        window_data = []
+
+        for i in range(0, len(traj) - window_size + 1, step_size):
+            window = traj.iloc[i : i + window_size]
+            frames = window["frame"].values
+            x = window["x"].values
+            y = window["y"].values
+
+            center = np.mean(window[["x", "y"]].values * pixel_size, axis=0)
+            dist_origin = distance.euclidean(center, first_center)
+            dist_nucleus = (
+                window["distance_nucleus"].mean()
+                if "distance_nucleus" in window.columns
+                else np.nan
+            )
+
+            start, end = (
+                np.array([x[0], y[0]]) * pixel_size,
+                np.array([x[-1], y[-1]]) * pixel_size,
+            )
+            euclidean = np.linalg.norm(end - start)
+            path_length = np.linalg.norm(
+                np.diff(np.column_stack((x, y)) * pixel_size, axis=0), axis=1
+            ).sum()
+            directionality = euclidean / path_length if path_length != 0 else 0
+
+            displacement_um = np.linalg.norm(end - start)
+            velocity = displacement_um / ((window_size - 1) * deltat)
+
+            dx = np.diff(x) * pixel_size
+            dy = np.diff(y) * pixel_size
+            squared_disp = dx**2 + dy**2
+            inst_diff = (
+                np.mean(squared_disp) / (4 * deltat)
+                if len(squared_disp) > 0
+                else np.nan
+            )
+
+            # TAMSD calculations
+            tvalues = frames[:, None] - frames
+            lags, msds = [], []
+
+            for lag in range(1, window_size):
+                idx_x, idx_y = np.where(tvalues == lag)
+                if len(idx_x) < 2:
+                    continue
+                squared_diffs = np.square(
+                    window.iloc[idx_x][["x", "y"]].values
+                    - window.iloc[idx_y][["x", "y"]].values
+                )
+                msd = np.mean(np.sum(squared_diffs, axis=1)) * (pixel_size**2)
+                lags.append(lag)
+                msds.append(msd)
+
+            slope_log = np.nan
+            diff_coeff_real = np.nan
+
+            if len(lags) >= 2:
+                lags_arr = np.array(lags[:max_lags]) if max_lags else np.array(lags)
+                msds_arr = np.array(msds[:max_lags]) if max_lags else np.array(msds)
+
+                # -------- log-log fit for alpha --------
+                valid_idx = (lags_arr > 0) & (msds_arr > 0)
+                log_lags = np.log(lags_arr[valid_idx]).reshape(-1, 1)
+                log_msds = np.log(msds_arr[valid_idx])
+                if len(log_lags) >= 2:
+                    model = LinearRegression().fit(log_lags, log_msds)
+                    slope_log = model.coef_[0]  # alpha
+
+                # -------- linear fit for D --------
+                lag_times = (lags_arr * deltat).reshape(-1, 1)
+                if len(lag_times) >= 2:
+                    model_real = LinearRegression().fit(lag_times, msds_arr)
+                    slope_real = model_real.coef_[0]
+                    diff_coeff_real = slope_real / 4.0  # D = slope / (4Δt) in 2D
+
+            window_data.append(
+                {
+                    "track_id": track_id,
+                    "window_id": i,
+                    "sliding_alpha": slope_log,
+                    "sliding_diff_coeff": diff_coeff_real,
+                    "sliding_inst_diff_coeff": inst_diff,
+                    "sliding_directionality": directionality,
+                    "sliding_velocity": velocity,
+                    "sliding_dist_origin": dist_origin,
+                    "sliding_dist_nucleus": dist_nucleus,
+                    "x": list(x),
+                    "y": list(y),
+                }
+            )
+
+        if window_data:
+            all_results.append(pd.DataFrame(window_data))
+
+    return pd.concat(all_results, ignore_index=True)
