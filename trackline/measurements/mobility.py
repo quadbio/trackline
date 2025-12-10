@@ -369,117 +369,6 @@ def mobility_calculations(
 
             # TAMSD calculations
             tvalues = frames[:, None] - frames
-            lags = []
-            msds = []
-
-            for lag in range(1, window_size):
-                idx_x, idx_y = np.where(tvalues == lag)
-                if len(idx_x) < 2:
-                    continue
-                squared_diffs = np.square(
-                    window.iloc[idx_x][["x", "y"]].values
-                    - window.iloc[idx_y][["x", "y"]].values
-                )
-                msd = np.mean(np.sum(squared_diffs, axis=1))
-                lags.append(lag)
-                msds.append(msd)
-
-            if len(lags) >= 2:
-                lags_arr = np.array(lags[:max_lags]) if max_lags else np.array(lags)
-                msds_arr = np.array(msds[:max_lags]) if max_lags else np.array(msds)
-
-                valid_idx = (lags_arr > 0) & (msds_arr > 0)
-                log_lags = np.log(lags_arr[valid_idx]).reshape(-1, 1)
-                log_msds = np.log(msds_arr[valid_idx])
-
-                if len(log_lags) >= 2:
-                    model = LinearRegression().fit(log_lags, log_msds)
-                    slope = model.coef_[0]  # alpha
-                else:
-                    slope = np.nan
-            else:
-                slope = np.nan
-
-            window_data.append(
-                {
-                    "track_id": track_id,
-                    "window_id": i,
-                    "sliding_alpha": slope,
-                    "sliding_inst_diff_coeff": inst_diff,
-                    "sliding_directionality": directionality,
-                    "sliding_velocity": velocity,
-                    "sliding_dist_origin": dist_origin,
-                    "sliding_dist_nucleus": dist_nucleus,
-                    "x": list(x),  # packed as list
-                    "y": list(y),  # packed as list
-                }
-            )
-
-        if window_data:
-            all_results.append(pd.DataFrame(window_data))
-
-    return pd.concat(all_results, ignore_index=True)
-
-
-def mobility_calculations_improv(
-    df: pd.DataFrame,
-    deltat: float,
-    pixel_size: float,
-    window_size: int,
-    step_size: int,
-    max_lags: int,
-) -> pd.DataFrame:
-    all_results = []
-
-    for track_id in df["track_id"].unique():
-        traj = df[df["track_id"] == track_id].copy().sort_values("frame")
-        if len(traj) < window_size:
-            continue
-
-        first_center = np.mean(
-            traj.iloc[:window_size][["x", "y"]].values * pixel_size, axis=0
-        )
-
-        window_data = []
-
-        for i in range(0, len(traj) - window_size + 1, step_size):
-            window = traj.iloc[i : i + window_size]
-            frames = window["frame"].values
-            x = window["x"].values
-            y = window["y"].values
-
-            center = np.mean(window[["x", "y"]].values * pixel_size, axis=0)
-            dist_origin = distance.euclidean(center, first_center)
-            dist_nucleus = (
-                window["distance_nucleus"].mean()
-                if "distance_nucleus" in window.columns
-                else np.nan
-            )
-
-            start, end = (
-                np.array([x[0], y[0]]) * pixel_size,
-                np.array([x[-1], y[-1]]) * pixel_size,
-            )
-            euclidean = np.linalg.norm(end - start)
-            path_length = np.linalg.norm(
-                np.diff(np.column_stack((x, y)) * pixel_size, axis=0), axis=1
-            ).sum()
-            directionality = euclidean / path_length if path_length != 0 else 0
-
-            displacement_um = np.linalg.norm(end - start)
-            velocity = displacement_um / ((window_size - 1) * deltat)
-
-            dx = np.diff(x) * pixel_size
-            dy = np.diff(y) * pixel_size
-            squared_disp = dx**2 + dy**2
-            inst_diff = (
-                np.mean(squared_disp) / (4 * deltat)
-                if len(squared_disp) > 0
-                else np.nan
-            )
-
-            # TAMSD calculations
-            tvalues = frames[:, None] - frames
             lags, msds = [], []
 
             for lag in range(1, window_size):
@@ -536,3 +425,136 @@ def mobility_calculations_improv(
             all_results.append(pd.DataFrame(window_data))
 
     return pd.concat(all_results, ignore_index=True)
+
+
+def calculate_mobility_whole_tracks(
+    all_traj: pd.DataFrame,
+    min_track_len: int = 10,  # minimum number of frames per track
+    min_msd_points: int = 5,  # minimum valid lags for TAMSD slope
+    percent_points: float = 0.2,  # fraction of lags to use for fit if larger than min_msd_points
+    pixel_size_um: float = None,  # µm per pixel
+    dt_seconds: float = None,  # seconds per frame
+    use_tqdm: bool = True,
+):
+    """
+    Computes mobility metrics for each track:
+
+        - alpha (TAMSD log-log slope)
+        - diff_coeff (TAMSD real-space slope)
+        - inst_diff_coeff (step-based)
+        - directionality (end-to-end / path length)
+
+    Returns a DataFrame with:
+        ["track_id", "alpha", "diff_coeff", "inst_diff_coeff", "directionality"]
+    """
+
+    if all_traj.empty:
+        return pd.DataFrame(
+            columns=[
+                "track_id",
+                "alpha",
+                "diff_coeff",
+                "inst_diff_coeff",
+                "directionality",
+            ]
+        )
+
+    output = []
+
+    groups = all_traj.groupby("track_id")
+    if use_tqdm:
+        groups = tqdm(groups, desc="Computing mobility metrics", total=len(groups))
+
+    for track_id, df in groups:
+        # --------------------------------------------------
+        # Sort frames to ensure positive lags
+        # --------------------------------------------------
+        df = df.sort_values("frame").reset_index(drop=True)
+
+        # Enforce minimum track length
+        track_length = df["track_len"].iloc[0] if "track_len" in df.columns else len(df)
+        if track_length < min_track_len:
+            continue
+
+        coords = df[["x", "y"]].to_numpy()
+        n_points = len(coords)
+
+        # ===================================================
+        # 1. Directionality
+        # ===================================================
+        start = coords[0]
+        end = coords[-1]
+        euclid_dist = np.linalg.norm(end - start)
+        steps = np.diff(coords, axis=0)
+        path_len = np.sum(np.linalg.norm(steps, axis=1))
+        directionality = euclid_dist / path_len if path_len != 0 else 0.0
+
+        # ===================================================
+        # 2. Instantaneous diffusion coefficient
+        # ===================================================
+        if pixel_size_um is not None and dt_seconds is not None:
+            dx = np.diff(df["x"].to_numpy()) * pixel_size_um
+            dy = np.diff(df["y"].to_numpy()) * pixel_size_um
+            sq = dx**2 + dy**2
+            inst_diff = sq.mean() / (4 * dt_seconds) if len(sq) > 0 else np.nan
+        else:
+            inst_diff = np.nan
+
+        # ===================================================
+        # 3. TAMSD (robust computation)
+        # ===================================================
+        final_lags = []
+        tamsd = []
+
+        for lag in range(1, n_points):
+            disp = coords[lag:] - coords[:-lag]
+            msd = np.mean(np.sum(disp**2, axis=1))
+            final_lags.append(lag)
+            tamsd.append(msd)
+
+        if len(final_lags) < min_msd_points:
+            alpha = np.nan
+            diff_coeff = np.nan
+        else:
+            lag_arr = np.array(final_lags)
+            tamsd_arr = np.array(tamsd)
+
+            # number of points to fit
+            n_fit = max(min_msd_points, int(len(lag_arr) * percent_points))
+            n_fit = min(n_fit, len(lag_arr))
+
+            # Alpha (log-log slope)
+            X_log = np.log10(lag_arr).reshape(-1, 1)
+            Y_log = np.log10(tamsd_arr)
+            model = LinearRegression()
+            model.fit(X_log[:n_fit], Y_log[:n_fit])
+            alpha = float(model.coef_[0])
+
+            # Diffusion coefficient (linear MSD slope)
+            X_lin = lag_arr.reshape(-1, 1)
+            Y_lin = tamsd_arr
+            model2 = LinearRegression()
+            model2.fit(X_lin[:n_fit], Y_lin[:n_fit])
+            slope = float(model2.coef_[0])
+            D = slope / 4  # pixel^2 / frame
+
+            if pixel_size_um is not None and dt_seconds is not None:
+                D = D * (pixel_size_um**2) / dt_seconds  # µm²/s
+
+            diff_coeff = D
+
+        # --------------------------------------------------
+        # Collect output
+        # --------------------------------------------------
+        output.append((track_id, alpha, diff_coeff, inst_diff, directionality))
+
+    return pd.DataFrame(
+        output,
+        columns=[
+            "track_id",
+            "alpha",
+            "diff_coeff",
+            "inst_diff_coeff",
+            "directionality",
+        ],
+    )

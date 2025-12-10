@@ -9,149 +9,204 @@ from hmmlearn import hmm
 from tqdm import tqdm
 from multiprocessing import Pool
 
-# HMMM train function
-def fit_and_refine_hmm(
-    concatenated_series, df, lengths, n_states=3, n_mix=2, n_iter=10, n_restarts=10
-):
-    """
-    Fits a GMM-HMM with n_states, then refines the state with the lowest mean input values by splitting it into two substates.
+# Train hierarchical GaussianHMM and predict hidden states
 
-    Parameters:
-    - concatenated_series: np.array of shape (N, features)
-    - lengths: list of lengths for each sequence
-    - df: original DataFrame to receive predicted states
-    - n_states: number of states for the initial HMM
-    - n_mix: number of Gaussian mixtures per state
-    - n_iter: number of EM iterations
-    - n_restarts: number of random initializations
 
-    Returns:
-    - df: DataFrame with updated 'predicted_state' column
-    - best_model_3states: trained GMMHMM model
+def gaussian_hmm_hierarchical(tracks, frac=0.01, random_state=42):
     """
-    # First HMM fitting: 3-state model
+    Train hierarchical Gaussian HMMs on a subsample of tracks (frac)
+    and apply predictions to the full tracks dataframe.
+    """
+
+    np.random.seed(random_state)
+
+    # -------------------------------
+    # 1. Subsample from tracks
+    # -------------------------------
+    track_ids = tracks["unique_track_id_global"].unique()
+    subsample_size = max(1, int(frac * len(track_ids)))  # ensure at least one
+    subsampled_ids = np.random.choice(track_ids, size=subsample_size, replace=False)
+    tracks_sub = tracks[tracks["unique_track_id_global"].isin(subsampled_ids)].copy()
+
+    # -------------------------------
+    # 2. Prepare series + lengths (consistent NaN handling)
+    # -------------------------------
+    clean_sub = tracks_sub.dropna(subset=["sliding_diff_coeff_scaled"]).copy()
+
+    # Remove any tracks with fewer than 2 points — HMMs can’t handle single observations
+    valid_ids = (
+        clean_sub.groupby("unique_track_id_global")
+        .filter(lambda x: len(x) >= 2)["unique_track_id_global"]
+        .unique()
+    )
+    clean_sub = clean_sub[clean_sub["unique_track_id_global"].isin(valid_ids)]
+
+    features_sub = clean_sub[["sliding_diff_coeff_scaled"]].values.astype(float)
+    lengths_sub = clean_sub.groupby("unique_track_id_global").size().tolist()
+
+    # Sanity check
+    assert sum(lengths_sub) == len(
+        features_sub
+    ), "Length mismatch between data and sequence lengths."
+
+    # -------------------------------
+    # 3. Train coarse HMM (3 states)
+    # -------------------------------
     scores, models = [], []
-    for idx in tqdm(range(n_restarts), desc="Fitting 3-state HMM"):
-        model = hmm.GMMHMM(
-            n_components=n_states,
-            random_state=idx,
-            n_iter=n_iter,
-            n_mix=n_mix,
-            covariance_type="full",
+    for idx in tqdm(range(100), desc="Training coarse models"):
+        model = hmm.GaussianHMM(
+            n_components=3, covariance_type="full", n_iter=100, random_state=idx
         )
-        model.fit(concatenated_series, lengths=lengths)
+        model.fit(features_sub, lengths=lengths_sub)
         models.append(model)
-        scores.append(model.score(concatenated_series))
+        scores.append(model.score(features_sub))
 
-    best_model_3states = models[np.argmax(scores)]
-    print(f"Best model (3 components) had a score of {max(scores)}")
+    best_model = models[np.argmax(scores)]
 
-    # Predict states with best model
-    predicted_states = best_model_3states.predict(concatenated_series)
+    # -------------------------------
+    # 4. Predict coarse states on subsample (to find refinement target)
+    # -------------------------------
+    clean_sub["predicted_state"] = best_model.predict(features_sub)
 
-    # Identify which state has the lowest mean value
-    state_means = []
-    for i in range(n_states):
-        idxs = np.where(predicted_states == i)[0]
-        if len(idxs) == 0:
-            state_means.append(np.inf)
-        else:
-            state_means.append(np.mean(concatenated_series[idxs]))
-    lowest_state = np.argmin(state_means)
-    print(f"State {lowest_state} has lowest mean and will be refined")
+    # Identify lowest-D state for refinement
+    state_means = clean_sub.groupby("predicted_state")[
+        "sliding_diff_coeff_scaled"
+    ].mean()
+    state_to_refine = state_means.idxmin()
 
-    # Refine the lowest state
-    refine_indices = np.where(predicted_states == lowest_state)[0]
-    state_series = concatenated_series[refine_indices]
-    state_lengths = [len(state_series)]  # you could split further if needed
+    # -------------------------------
+    # 5. Train refined HMM (2 states)
+    # -------------------------------
+    sub_state = clean_sub[clean_sub["predicted_state"] == state_to_refine]
+    if len(sub_state) < 10:
+        raise ValueError("Too few samples in state_to_refine for refinement.")
 
-    # Fit 2-state HMM to the selected state
+    state_series_train = sub_state[["sliding_diff_coeff_scaled"]].values
+    state_lengths_train = sub_state.groupby("unique_track_id_global").size().tolist()
+
     refined_scores, refined_models = [], []
-    for idx in tqdm(range(n_restarts), desc="Refining lowest-valued state"):
-        refined_model = hmm.GMMHMM(
-            n_components=2,
-            random_state=idx,
-            n_iter=n_iter,
-            n_mix=n_mix,
-            covariance_type="full",
+    for idx in tqdm(range(100), desc="Training refined models"):
+        model = hmm.GaussianHMM(
+            n_components=2, covariance_type="full", n_iter=100, random_state=idx
         )
-        refined_model.fit(state_series, lengths=state_lengths)
-        refined_models.append(refined_model)
-        refined_scores.append(refined_model.score(state_series))
+        model.fit(state_series_train, lengths=state_lengths_train)
+        refined_models.append(model)
+        refined_scores.append(model.score(state_series_train))
 
     best_refined_model = refined_models[np.argmax(refined_scores)]
-    refined_predictions = best_refined_model.predict(state_series)
 
-    # Relabel substates: majority becomes original state, minority gets new label (e.g., 3)
-    counts = np.bincount(refined_predictions)
-    majority_state = np.argmax(counts)
-    mapped_substates = np.where(
-        refined_predictions == majority_state, lowest_state, n_states
+    # -------------------------------
+    # 6. Apply to full dataset
+    # -------------------------------
+    tracks = tracks.dropna(subset=["sliding_diff_coeff_scaled"]).copy()
+    features_full = tracks[["sliding_diff_coeff_scaled"]].values
+    predicted_states_full = best_model.predict(features_full)
+
+    tracks["predicted_state"] = predicted_states_full
+
+    # Refine lowest-D state
+    full_state_mask = tracks["predicted_state"] == state_to_refine
+    if full_state_mask.any():
+        X_refine_full = tracks.loc[
+            full_state_mask, ["sliding_diff_coeff_scaled"]
+        ].values
+        refined_predictions = best_refined_model.predict(X_refine_full)
+
+        # Map refined states
+        counts = np.bincount(refined_predictions)
+        majority_state = np.argmax(counts)
+        new_state_label = int(tracks["predicted_state"].max() + 1)
+        mapped_predictions = np.where(
+            refined_predictions == majority_state, state_to_refine, new_state_label
+        )
+
+        tracks.loc[full_state_mask, "predicted_state"] = mapped_predictions
+
+    print("Final states after refinement:", np.unique(tracks["predicted_state"]))
+    return (
+        tracks,
+        scores,
+        models,
+        refined_scores,
+        refined_models,
+        best_model,
+        best_refined_model,
     )
 
-    # Replace in original state array
-    refined_states = np.copy(predicted_states)
-    refined_states[refine_indices] = mapped_substates
 
-    print("Final refined state labels:", np.unique(refined_states))
-
-    # Assign to DataFrame
-    assert len(refined_states) == len(df), "Mismatch in lengths"
-    df.loc[:, "predicted_state"] = refined_states
-
-    return df, best_model_3states, best_refined_model
-
-
-# Run HMM on all datapoints
-def predict_and_refine_states(
-    concatenated_series, df, lengths, best_model_3states, best_refined_model
-):
+def apply_hierarchical_hmm_predictions(tracks, best_model, best_refined_model):
     """
-    Applies a pre-trained 3-state HMM and a refined 2-state HMM to new data, and updates the DataFrame with predicted states.
+    Apply hierarchical Gaussian HMM predictions to the full dataset using pre-trained models.
 
-    Parameters:
-    - concatenated_series: np.array of shape (N, features)
-    - df: DataFrame that matches the shape of the data
-    - lengths: sequence lengths used for HMM prediction
-    - best_model_3states: pretrained GMMHMM model with 3 states
-    - best_refined_model: pretrained GMMHMM model with 2 states for refining the lowest mean state
+    Parameters
+    ----------
+    tracks : pd.DataFrame
+        Full dataset containing 'sliding_diff_coeff_scaled' and 'unique_track_id_global'.
+    best_model : hmm.GaussianHMM
+        Pre-trained coarse (3-state) Gaussian HMM model.
+    best_refined_model : hmm.GaussianHMM
+        Pre-trained refined (2-state) Gaussian HMM model trained on the lowest-D state.
 
-    Returns:
-    - df: updated DataFrame with 'predicted_state' column
+    Returns
+    -------
+    tracks : pd.DataFrame
+        Copy of input dataframe with integer 'predicted_state' column (refined where applicable).
     """
-    # Predict initial states using the 3-state HMM
-    predicted_states = best_model_3states.predict(concatenated_series, lengths=lengths)
 
-    # Identify the state with the lowest mean alpha
-    state_means = []
-    for i in np.unique(predicted_states):
-        idxs = np.where(predicted_states == i)[0]
-        mean_val = np.mean(concatenated_series[idxs]) if len(idxs) > 0 else np.inf
-        state_means.append(mean_val)
-    lowest_state = np.argmin(state_means)
-    print(f"Refining lowest-mean state: {lowest_state}")
+    tracks = tracks.copy()
 
-    # Indices of data points belonging to lowest state
-    refine_indices = np.where(predicted_states == lowest_state)[0]
-    state_series = concatenated_series[refine_indices]
+    # -------------------------------
+    # 1. Drop NaNs before prediction
+    # -------------------------------
+    valid_mask = tracks["sliding_diff_coeff_scaled"].notna()
+    features_full = tracks.loc[valid_mask, ["sliding_diff_coeff_scaled"]].values
 
-    # Predict substates using the refined model
-    refined_predictions = best_refined_model.predict(state_series)
+    # -------------------------------
+    # 2. Predict coarse HMM states
+    # -------------------------------
+    predicted_states_full = best_model.predict(features_full).astype(int)
+    tracks.loc[valid_mask, "predicted_state"] = predicted_states_full
 
-    # Relabel: majority gets original label, minority becomes new state (n_states = 3)
-    counts = np.bincount(refined_predictions)
-    majority_state = np.argmax(counts)
-    mapped_substates = np.where(refined_predictions == majority_state, lowest_state, 3)
+    # -------------------------------
+    # 3. Identify refinement target
+    # -------------------------------
+    state_means = (
+        tracks.loc[valid_mask]
+        .groupby("predicted_state")["sliding_diff_coeff_scaled"]
+        .mean()
+    )
+    state_to_refine = int(state_means.idxmin())
 
-    # Update predicted states
-    refined_states = np.copy(predicted_states)
-    refined_states[refine_indices] = mapped_substates
+    # -------------------------------
+    # 4. Refine lowest-D state with second HMM
+    # -------------------------------
+    full_state_mask = (tracks["predicted_state"] == state_to_refine) & valid_mask
+    if full_state_mask.any():
+        X_refine_full = tracks.loc[
+            full_state_mask, ["sliding_diff_coeff_scaled"]
+        ].values
+        refined_predictions = best_refined_model.predict(X_refine_full).astype(int)
 
-    # Assign to DataFrame
-    assert len(refined_states) == len(df), "Mismatch in lengths"
-    df.loc[:, "predicted_state"] = refined_states
+        # Map refined states to global labels
+        counts = np.bincount(refined_predictions)
+        majority_state = int(np.argmax(counts))
+        new_state_label = int(tracks["predicted_state"].max() + 1)
+        mapped_predictions = np.where(
+            refined_predictions == majority_state, state_to_refine, new_state_label
+        ).astype(int)
 
-    return df
+        tracks.loc[full_state_mask, "predicted_state"] = mapped_predictions
+
+    # Ensure integer dtype overall
+    tracks["predicted_state"] = tracks["predicted_state"].astype(
+        "Int64"
+    )  # pandas nullable int
+
+    print(
+        "Final unique states after refinement:",
+        np.sort(tracks["predicted_state"].dropna().unique()),
+    )
+    return tracks
 
 
 # Function to safely format and evaluate coordinate values
