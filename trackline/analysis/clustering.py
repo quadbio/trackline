@@ -392,7 +392,7 @@ def hierarchical_clustering_pipeline(
         Linkage matrix used for generating the dendrogram.
     """
 
-    # Standardize features — otherwise Ward's method tends to pick favorites
+    # Standardize features
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X)
 
@@ -402,13 +402,20 @@ def hierarchical_clustering_pipeline(
     # Extract flat clusters
     cluster_labels = fcluster(Z, t=max_clusters, criterion="maxclust")
 
+    # -----------------------
+    # Safe dendrogram kwargs
+    # -----------------------
+    if dendro_colors:
+        dendro_kwargs = dict(
+            color_threshold=None,  # let SciPy color clusters
+            above_threshold_color="black",  # must be a valid color
+        )
+    else:
+        dendro_kwargs = dict(color_threshold=0, above_threshold_color="black")
+
     # Plot dendrogram
     plt.figure(figsize=(12, 5))
-    dendrogram(
-        Z,
-        color_threshold=None if dendro_colors else 0,
-        above_threshold_color="black" if not dendro_colors else None,
-    )
+    dendrogram(Z, **dendro_kwargs)
     plt.title("Hierarchical Clustering Dendrogram")
     plt.xlabel("Samples")
     plt.ylabel("Distance")
