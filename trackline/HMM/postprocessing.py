@@ -17,23 +17,14 @@ def calculate_tracklet_metrics(
     min_points: int = 1,
 ):
     """
-    Computes directionality, alpha from TAMSD (log space), instantaneous diffusion coefficient,
-    distance to origin, distance to nucleus, and sliding_diff_coeff_final_tracklet (TAMSD slope in normal space).
+    Computes directionality, alpha (log TAMSD), diffusion coefficient (TAMSD, µm²/s),
+    instantaneous diffusion coefficient (µm²/s), distance to origin, and distance to nucleus.
 
-    Inputs:
-        all_traj: DataFrame containing tracklet coordinates sorted by 'window_id'.
-        deltat: Time interval between frames in seconds (for diffusion coefficient).
-        pixel_size: Size of the pixel in micrometers (for diffusion coefficient).
-        min_length: Minimum length of tracklet required for directionality and alpha calculation.
-        percent_points: Percentage of points used for alpha fitting.
-        min_points: Minimum points required to compute TAMSD.
-
-    Returns:
-        pd.DataFrame with:
-        ['unique_tracklet_id_final', 'directionality_final_tracklet', 'alpha_final_tracklet',
-         'inst_diff_coeff_final_tracklet', 'sliding_dist_origin_final_tracklet',
-         'sliding_dist_nucleus_final_tracklet', 'sliding_diff_coeff_final_tracklet']
+    Strategy:
+    - All calculations in pixel space
+    - Convert diffusion coefficients to µm²/s at the end
     """
+
     results = []
     unique_tracklets = all_traj["unique_tracklet_id_final"].unique()
 
@@ -46,17 +37,19 @@ def calculate_tracklet_metrics(
             .sort_values(by="window_id")
         )
 
+        coords_px = single_traj[["x", "y"]].values
+
         # -------------------------------
         # Directionality
         # -------------------------------
         if len(single_traj) >= min_length:
-            start_point = single_traj.iloc[0][["x", "y"]].to_numpy()
-            end_point = single_traj.iloc[-1][["x", "y"]].to_numpy()
+            start_point = coords_px[0]
+            end_point = coords_px[-1]
+
             euclidean_distance = np.linalg.norm(end_point - start_point)
-            deltas = np.linalg.norm(
-                np.diff(single_traj[["x", "y"]].values, axis=0), axis=1
-            )
+            deltas = np.linalg.norm(np.diff(coords_px, axis=0), axis=1)
             total_path_length = deltas.sum()
+
             directionality = (
                 euclidean_distance / total_path_length
                 if total_path_length != 0
@@ -66,46 +59,38 @@ def calculate_tracklet_metrics(
             directionality = np.nan
 
         # -------------------------------
-        # Alpha and TAMSD slope (normal space)
+        # Alpha + TAMSD slope (pixel space)
         # -------------------------------
         alpha = np.nan
-        diff_coeff = np.nan
+        slope_px = np.nan  # <-- slope in px²/frame
 
         if len(single_traj) >= 3:
-            tvalues = (
-                single_traj["window_id"].values[:, None]
-                - single_traj["window_id"].values
-            )
-            lags = np.arange(1, len(single_traj))
-            final_lags, tamsd = [], []
+            lags = np.arange(1, len(coords_px))
+            tamsd = []
+            valid_lags = []
 
             for lag in lags:
-                x, y = np.where(tvalues == lag)
-                if len(x) < min_points:
-                    continue
-                tmp_tamsd = np.mean(
-                    np.square(
-                        single_traj.iloc[x][["x", "y"]].values
-                        - single_traj.iloc[y][["x", "y"]].values
-                    )
-                )
-                final_lags.append(lag)
-                tamsd.append(tmp_tamsd)
+                disp = coords_px[lag:] - coords_px[:-lag]
+                sq_disp = np.sum(disp**2, axis=1)
 
-            if len(final_lags) >= 1:
-                df_tmp = pd.DataFrame({"lags": final_lags, "tamsd": tamsd})
+                if len(sq_disp) < min_points:
+                    continue
+
+                tamsd.append(np.mean(sq_disp))
+                valid_lags.append(lag)
+
+            if len(valid_lags) >= 1:
+                df_tmp = pd.DataFrame({"lags": valid_lags, "tamsd": tamsd})
+
+                # --- log-log fit (alpha)
                 x_log = np.log10(df_tmp["lags"])
                 y_log = np.log10(df_tmp["tamsd"])
-                x_lin = df_tmp["lags"].to_numpy().reshape(-1, 1)
-                y_lin = df_tmp["tamsd"].to_numpy()
 
-                # Select subset of points for fitting
                 if len(df_tmp) <= min_length:
                     num_points = len(df_tmp)
                 else:
                     num_points = max(min_length, int(len(df_tmp) * percent_points))
 
-                # --- Log-space fit (alpha)
                 model_log = LinearRegression()
                 model_log.fit(
                     x_log.to_numpy().reshape(-1, 1)[:num_points],
@@ -113,36 +98,38 @@ def calculate_tracklet_metrics(
                 )
                 alpha = model_log.coef_[0].round(4)
 
-                # --- Linear-space fit (diffusion slope)
+                # --- linear fit (slope in px²/frame)
                 model_lin = LinearRegression()
-                model_lin.fit(x_lin[:num_points], y_lin[:num_points])
-                diff_coeff = model_lin.coef_[0].round(
-                    6
-                )  # smaller rounding for numerical precision
+                model_lin.fit(
+                    df_tmp["lags"].to_numpy().reshape(-1, 1)[:num_points],
+                    df_tmp["tamsd"].to_numpy()[:num_points],
+                )
+                slope_px = model_lin.coef_[0]
 
         # -------------------------------
-        # Instantaneous Diffusion Coefficient
+        # Convert slope → diffusion coefficient (µm²/s)
+        # -------------------------------
+        if not np.isnan(slope_px):
+            diff_coeff = (slope_px * (pixel_size**2)) / (4 * deltat)
+            diff_coeff = round(diff_coeff, 6)
+        else:
+            diff_coeff = np.nan
+
+        # -------------------------------
+        # Instantaneous Diffusion Coefficient (µm²/s)
         # -------------------------------
         if len(single_traj) >= 2:
-            displacement_x_um = (
-                single_traj["x"] - single_traj["x"].shift(1)
-            ) * pixel_size
-            displacement_y_um = (
-                single_traj["y"] - single_traj["y"].shift(1)
-            ) * pixel_size
-            squared_diff_in_um = np.square(displacement_x_um) + np.square(
-                displacement_y_um
-            )
-            inst_diff_coeff = squared_diff_in_um.mean() / (4 * deltat)
+            disp_px = np.diff(coords_px, axis=0)
+            sq_disp_px = np.sum(disp_px**2, axis=1)
+
+            inst_diff_coeff = sq_disp_px.mean() * (pixel_size**2) / (4 * deltat)
         else:
             inst_diff_coeff = np.nan
 
         # -------------------------------
         # Distance to origin
         # -------------------------------
-        first_window = single_traj.iloc[0][["x", "y"]].to_numpy()
-        last_window = single_traj.iloc[-1][["x", "y"]].to_numpy()
-        dist_origin = np.linalg.norm(last_window - first_window)
+        dist_origin = np.linalg.norm(coords_px[-1] - coords_px[0])
 
         # -------------------------------
         # Distance to nucleus
@@ -168,7 +155,7 @@ def calculate_tracklet_metrics(
         )
 
     # -------------------------------
-    # Final output DataFrame
+    # Final DataFrame
     # -------------------------------
     tracklet_metrics_df = pd.DataFrame(
         results,
