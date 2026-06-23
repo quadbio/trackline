@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 from sklearn.linear_model import LinearRegression
 from scipy.spatial import distance
+from tqdm import tqdm
 
 
 def calculate_inst_diff_coeff(all_traj: pd.DataFrame, deltat: float, pixel_size: float):
