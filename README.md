@@ -1,7 +1,7 @@
 Trackline
 ==============================
 
-A library for extracting and visualizing features from tracking data.
+A library for extracting features from tracking data, inferring hidden states via HMM and performing track clustering.
 
 ## Installation
 Create and activate anaconda environment
