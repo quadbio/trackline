@@ -229,4 +229,3 @@ dependencies:
       - vispy==0.14.2
       - wrapt==1.16.0
       - zipp==3.18.1
-prefix: /Users/abamford/opt/anaconda3/envs/trackline
