@@ -91,3 +91,7 @@ target/
 # Files
 
 .Extras/
+
+# BicD2-branch-only notebooks
+notebooks/00_measurements/Measurements_sliding_window_BicD2_wt-mut.ipynb
+notebooks/Clustering_plotting/
