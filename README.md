@@ -8,7 +8,7 @@ Code was tested on Mac operating systems Intel and Apple Silicon.
 Create and activate anaconda environment 
 
 ```bash
-conda create --name trackline python=3.9
+conda create --name trackline python=3.11
 conda activate trackline
 ```
 Git clone and install 
